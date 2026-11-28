@@ -893,7 +893,7 @@ def test_the_generic_subagent_tool_reaches_the_hook_as_a_general_purpose_agent_c
 
 # --- require-orchestration over the synthetic per-session transcript ---
 
-def role_call(role: str, prompt: str = "slice_id: dsh-hooks\ninvariant_paths: none - test\ndata_sample: n/a\nspec_check: n/a\ndivisible: no - test\ndo the work", session: str = "sess-1") -> Payload:
+def role_call(role: str, prompt: str = "slice_id: dsh-hooks\ninvariant_paths: none - test\ndata_sample: n/a\nspec_check: n/a\ndivisible: no - test\nfails_when: n/a - test\ndo the work", session: str = "sess-1") -> Payload:
   return pre(role, {"description": "work", "prompt": prompt}, session=session)
 
 
@@ -929,6 +929,14 @@ def test_t2_t3_are_denied_without_the_brief_checklist(role: str, home: Path) -> 
   load_doctrine(home)
   result = gate(home, role, prompt="slice_id: dsh-hooks\ndo the work")
   assert outcome(result) == "deny" and "invariant_paths" in reason(result)
+
+
+@pytest.mark.parametrize("role", ["code-writer-t2", "code-writer-t3"])
+def test_t2_t3_are_denied_without_fails_when(role: str, home: Path) -> None:
+  load_doctrine(home)
+  old_four = "slice_id: dsh-hooks\ninvariant_paths: none - test\ndata_sample: n/a\nspec_check: n/a\ndivisible: no - test\ndo the work"
+  result = gate(home, role, prompt=old_four)
+  assert outcome(result) == "deny" and "fails_when" in reason(result).split("Добавь")[0]
 
 
 @pytest.mark.parametrize("role", ROLES)

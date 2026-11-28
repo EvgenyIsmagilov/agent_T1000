@@ -1,7 +1,9 @@
-import { appendFile, access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { appendFile, access, mkdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { posixRealpath } from "../lib/posix-realpath.mjs";
 import { validateReport, verdictStatus } from "../lib/report-contracts.mjs";
 
 const DEFAULT_LINE_LIMIT = 350;
@@ -14,6 +16,7 @@ const READ_LOG = "file-read-guardrail.jsonl";
 // номер схемы на два разных формата ломает любой скрипт, который её читает.
 const SUBAGENT_LOG = "subagent-runs-opencode.jsonl";
 const CONFIG_PROTECTION_LOG = "config-protection-opencode.jsonl";
+const CURATED_WRITE_LOG = "curated-write-guard-opencode.jsonl";
 const DOCS_DRIFT_LOG = "docs-drift-reminders-opencode.jsonl";
 const MCP_FAILURES_LOG = "mcp-failures-opencode.jsonl";
 const MCP_HEALTH_STATE = join(LOG_DIR, "mcp-health-state-opencode.json");
@@ -69,12 +72,12 @@ const SLICE_ID_RE = /^[ \t]*[-*]?[ \t]*`?slice_id`?[ \t]*[:=][ \t]*`?([A-Za-z0-9
 // and CHECKLIST_RE in brief_fields.py (Python hook) — same line-anchored form,
 // value of at least one non-space character on the same line.
 const CHECKLIST_GATE_AGENTS = new Set(["code-writer-t2", "code-writer-t3"]);
-const CHECKLIST_FIELDS = ["invariant_paths", "data_sample", "spec_check", "divisible"];
-// `divisible` строже: целое слово yes/no, затем причина с буквой или цифрой (тот же текст класса, что в brief_fields.py).
-CHECKLIST_RE.divisible = /^[ \t]*[-*]?[ \t]*`?divisible`?[ \t]*[:=][ \t]*`?(?:yes|no)(?![A-Za-z0-9_А-Яа-яЁё|/])`?[^\n]*?[A-Za-z0-9А-Яа-яЁё]/im;
+const CHECKLIST_FIELDS = ["invariant_paths", "data_sample", "spec_check", "divisible", "fails_when"];
 const CHECKLIST_RE = Object.fromEntries(
   CHECKLIST_FIELDS.map((name) => [name, new RegExp(`^[ \\t]*[-*]?[ \\t]*\`?${name}\`?[ \\t]*[:=][ \\t]*[^\\n]*?[A-Za-z0-9А-Яа-яЁё]`, "im")]),
 );
+// `divisible` строже: целое слово yes/no, затем причина с буквой или цифрой (тот же текст класса, что в brief_fields.py).
+CHECKLIST_RE.divisible = /^[ \t]*[-*]?[ \t]*`?divisible`?[ \t]*[:=][ \t]*`?(?:yes|no)(?![A-Za-z0-9_А-Яа-яЁё|/])`?[^\n]*?[A-Za-z0-9А-Яа-яЁё]/im;
 
 const VERDICT_RE = /(DONE|PARTIAL|BLOCKED|PASS|FAIL|CONFIRMED|PROBABLE|INCONCLUSIVE|APPROVE|REQUEST_CHANGES)/;
 
@@ -450,6 +453,75 @@ async function handleConfigProtection(tool, args) {
   throw new Error(reason);
 }
 
+// Порт curated-write-guard.py: Write не должен сократить куратируемый файл меньше чем до 40% строк.
+// Правила, маркер и формат разрешения — в докстринге питон-хука; держи их в паре с ним, run.mjs сверяет решения.
+const CURATED_NAMES = new Set(["tasks.md", "decisions.md", "claude.md", "agents.md"]);
+const CURATED_MIN_LINES = 10;
+const CURATED_MARKER_TTL_MS = 15 * 60 * 1000;
+const CURATED_MARKER_DIR = () => join(homedir(), ".claude", "state", "curated-write-allow");
+
+function isCuratedPath(path) {
+  const base = basename(path).toLowerCase();
+  if (CURATED_NAMES.has(base)) return true;
+  return base.endsWith(".md") && base !== ".md" && basename(dirname(path)).toLowerCase() === "memory";
+}
+
+// Как len(text.splitlines()) в Python: те же разделители строк, пустой хвост после последнего разделителя не считается.
+function countTextLines(text) {
+  if (!text) return 0;
+  const parts = text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
+  return parts[parts.length - 1] === "" ? parts.length - 1 : parts.length;
+}
+
+// Как shlex.quote: безопасные символы без кавычек, остальное в одинарных.
+const shellQuoteArg = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'"'"'`)}'`);
+
+async function takeCuratedMarker(resolved) {
+  const marker = join(CURATED_MARKER_DIR(), createHash("sha256").update(resolved).digest("hex"));
+  let age;
+  try {
+    age = Date.now() - (await stat(marker)).mtimeMs;
+    await unlink(marker);
+  } catch {
+    return false; // нет маркера или его уже забрали
+  }
+  return age <= CURATED_MARKER_TTL_MS;
+}
+
+// directory — рабочий каталог сессии: Write кладёт относительный путь от него, а process.cwd() в режиме attach/serve другой. Строка
+// склеивается без node:path.join: он схлопнул бы «..» лексически, а ключ маркера должен считаться по физическому «..», как в питоне.
+async function handleCuratedWriteGuard(args, directory) {
+  if (process.env.OPENCODE_WRITE_GUARD === "0") return;
+  try {
+    const filePath = args.filePath;
+    if (typeof filePath !== "string" || !filePath || typeof args.content !== "string") return;
+    const target = directory && !filePath.startsWith("/") ? `${directory}/${filePath}` : filePath;
+    const resolved = await posixRealpath(target); // не нативный realpath: на Bun он иначе держит регистр и нормализацию, и ключ маркера расходился бы с питоновским
+    if (!isCuratedPath(filePath) && !isCuratedPath(resolved)) return;
+    let oldText;
+    try {
+      oldText = await readFile(resolved, "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT") return; // создание файла, не потеря
+      throw err;
+    }
+    const oldLines = countTextLines(oldText);
+    const newLines = countTextLines(args.content);
+    if (oldLines < CURATED_MIN_LINES || newLines * 5 >= oldLines * 2) return;
+
+    if (await takeCuratedMarker(resolved)) {
+      await logEvent(CURATED_WRITE_LOG, { file_path: filePath, decision: "allow-marker", old_lines: oldLines, new_lines: newLines, marker_used: true });
+      return;
+    }
+    const reason = `Write заблокирован: ${basename(filePath)} сократится с ${oldLines} до ${newLines} строк (меньше 40% от прежнего), и большая часть записей пропадёт. Верни недостающее содержимое или правь файл через edit. Если полная перезапись и есть задача — сначала спроси пользователя. Только после его согласия выполни \`python3 ~/.claude/hooks/curated-write-guard.py --allow ${shellQuoteArg(filePath)}\` и повтори write. Разрешение действует 15 минут и на одну запись.`;
+    await logEvent(CURATED_WRITE_LOG, { file_path: filePath, decision: "deny", old_lines: oldLines, new_lines: newLines, marker_used: false });
+    throw new Error(reason);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Write заблокирован")) throw err;
+    await logEvent(CURATED_WRITE_LOG, { file_path: null, decision: "allow-on-error", reason: err && err.name ? err.name : "Error" }); // только тип: сообщение может цитировать вход
+  }
+}
+
 async function wasReminded(sessionID, filePath) {
   try {
     const text = await readFile(join(LOG_DIR, DOCS_DRIFT_LOG), "utf8");
@@ -651,6 +723,7 @@ export const ClaudeHooks = async ({ directory }) => {
 
       if (tool === "edit" || tool === "write") {
         await handleConfigProtection(tool, args);
+        if (tool === "write") await handleCuratedWriteGuard(args, directory);
         return;
       }
 
@@ -683,7 +756,7 @@ export const ClaudeHooks = async ({ directory }) => {
           const missing = CHECKLIST_FIELDS.filter((name) => !CHECKLIST_RE[name].test(text));
           if (missing.length) {
             throw new Error(
-              `Делегирование в subagentType=${subagentType} без обязательных строк брифа: ${missing.join(", ")}. Добавь в промпт каждую строку вида \`<поле>: <значение>\`, значение на той же строке. Если поле неприменимо, допустимы \`none — <причина>\` или \`n/a\` (с причиной). Для \`divisible\` значение: \`yes\` или \`no\` и причина на той же строке, например \`divisible: no — один парсер\`. Затем повтори вызов task.`
+              `Делегирование в subagentType=${subagentType} без обязательных строк брифа: ${missing.join(", ")}. Добавь в промпт каждую строку вида \`<поле>: <значение>\`, значение на той же строке. Если поле неприменимо, допустимы \`none — <причина>\` или \`n/a\` (с причиной). Для \`divisible\` значение: \`yes\` или \`no\` и причина на той же строке, например \`divisible: no — один парсер\`. Для \`fails_when\` значение: наблюдаемый признак провала проверки, например \`fails_when: non-zero exit, or "0 passed"\`; без запускаемой команды: \`fails_when: n/a — <причина>\`. Затем повтори вызов task.`
             );
           }
         }

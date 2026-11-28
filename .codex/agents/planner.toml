@@ -27,7 +27,7 @@ Numbered. For each: the goal; files with a one-line action each; which slices it
 Concrete ways the change could break something else, each tied to a slice.
 
 ### Acceptance criteria
-Observable checks per slice: a command, a test, or a behavior.
+Observable checks per slice: a command, a test, or a behavior. Under each command, add a `fails_when:` line with the observable failure signal, for example `fails_when: non-zero exit, or "0 passed"`. If the spec does not decide a criterion and a reasonable reader could pick either answer, do not choose one. Put `backstop:` before the criterion and name the open question for the user.
 
 ### Open questions
 Decisions only the user can make, and the assumptions you made in their place. Omit when there are none.

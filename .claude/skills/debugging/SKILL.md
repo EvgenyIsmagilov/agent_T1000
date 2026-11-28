@@ -66,10 +66,10 @@ The smallest root cause that explains the failure. If the result is not `CONFIRM
 The minimal command or steps that reliably reproduce the issue. If reproduction was impossible, state why.
 
 ### Fix direction
-The minimal change to make, targeting the root cause identified above — not a change that would only mask the symptom. When someone else will implement it, write it so they can act without repeating the investigation. Implement it yourself only when your role allows edits, only after the diagnosis is stated, and only within the task's scope.
+The minimal change to make, targeting the root cause identified above — not a change that would only mask the symptom. If the fix removes or bypasses behavior, say why that behavior is the defect. When someone else will implement it, write it so they can act without repeating the investigation. Implement it yourself only when your role allows edits, only after the diagnosis is stated, and only within the task's scope.
 
 ### Verification
-The smallest test or command that should prove the fix works.
+The smallest test or command that should prove the fix works. Name the failure signal it shows before the fix, so the implementer can confirm that the test fails because of this defect.
 
 ### Remaining risks
 Only when meaningful: at most 3 related edge cases or uncertainties.

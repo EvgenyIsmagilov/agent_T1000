@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: "Adversarial, evidence-based review of a code change against its spec, the repo's standards, and every way it could break. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\", and before accepting, merging, or declaring a coding task complete. Checks spec coverage, tries to disprove the solution with counterexamples, flags standards breaches and code smells, and returns one verdict. The review itself is read-only — it never edits code or applies fixes."
+description: "Adversarial, read-only review of a code change against its spec and the repo's standards. Use to review a branch, a PR, work in progress, or changes since X, and before merging or declaring a coding task complete. Returns one verdict."
 ---
 
 # Code review
@@ -74,7 +74,7 @@ Perform every pass relevant to the change.
 
 ### 1. Spec coverage
 
-List each requirement or acceptance criterion from the spec and mark it done, partial, or missing. Then look the other way: behavior in the diff nobody asked for (scope creep), and requirements that look implemented but where the implementation looks wrong. Quote the spec line for each item. For a bug fix, check that the change addresses the root cause rather than masking the symptom (a swallowed exception, a defensive null/type check, a retry, widened validation) while the defect stays reachable another way. A missing or wrong requirement is a defect and also goes into Findings.
+List each requirement or acceptance criterion from the spec and mark it done, partial, or missing. Then look the other way: behavior in the diff nobody asked for (scope creep), and requirements that look implemented but where the implementation looks wrong. Quote the spec line for each item. For a bug fix, check that the change addresses the root cause rather than masking the symptom (a swallowed exception, a defensive null/type check, a retry, widened validation) while the defect stays reachable another way. A missing or wrong requirement is a defect and also goes into Findings. A criterion marked `backstop:` is never `done`: the spec does not decide it, so a confident pass is a guess. Mark it `needs decision` and quote the open question. If the brief records the user's answer and a test checks that answer, judge it as an ordinary criterion. A `needs decision` item is not a defect and does not change the verdict by itself.
 
 ### 2. Counterexample construction
 
@@ -99,6 +99,8 @@ Inspect direct callers, implementations, interfaces, tests, and configuration af
 ### 5. Tests and verification
 
 Check that tests assert behavior rather than implementation details. Look for missing negative, boundary, regression, concurrency, and failure-path tests. Confirm a test would fail on the previous broken implementation and pass on the proposed one. Run the smallest safe, canonical tests, linters, type checks, or build checks needed to challenge the solution. Never use mutating flags such as `--fix`, `--write`, or snapshot-update options. Do not treat a passing suite as proof when the relevant behavior is untested.
+
+For a bug fix, check the fix-acceptance evidence in the implementer's `Verification`: a failing line before the fix that comes from the reported defect, a passing line after it, and the adjacent tests that ran. If the evidence is missing, report it as a finding. A diff that only deletes or bypasses behavior, or removes or weakens assertions, is a finding unless the diagnosis shows that this behavior is the defect.
 
 ### 6. Operational quality
 
@@ -166,7 +168,7 @@ Write the review in the language of the task, formatted as Markdown, using exact
 Reviewed diff, base, commits, or files; spec source (or "no spec available"); standards sources used; verification commands executed and their outcomes; changed files that you read only partially or did not read (`none` when you gave each file its pass). For a mixed review, also the SQL query profile and resource risks.
 
 ### Spec coverage
-One line per requirement: `done` / `partial` / `missing`, with the quoted spec line; then unrequested behavior, if any. If there is no spec: `No spec available.`
+One line per requirement: `done` / `partial` / `missing` / `needs decision`, with the quoted spec line; then unrequested behavior, if any. If there is no spec: `No spec available.`
 
 ### Findings
 Defects only — spec gaps, bugs, regressions, security and data risks. Order by severity and likelihood; at most 12. For each:

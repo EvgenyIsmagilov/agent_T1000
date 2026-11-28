@@ -30,7 +30,7 @@ _VALUE = r"[ \t]*[^\n]*?[A-Za-z0-9А-Яа-яЁё]"
 # form as BRIEF_RE, but any non-empty value on the same line counts: the hook
 # checks presence, not truthfulness. Kept out of BRIEF_FIELDS so the
 # log-subagent.py output does not change.
-CHECKLIST_FIELDS = ("invariant_paths", "data_sample", "spec_check", "divisible")
+CHECKLIST_FIELDS = ("invariant_paths", "data_sample", "spec_check", "divisible", "fails_when")
 CHECKLIST_RE = {
     name: re.compile(
         r"^[ \t]*[-*]?[ \t]*`?" + name + r"`?[ \t]*[:=]" + _VALUE,

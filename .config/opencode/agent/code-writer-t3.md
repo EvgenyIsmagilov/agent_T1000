@@ -37,6 +37,11 @@ When the delegated task is a bug fix:
 
 - Understand why the failure happens before writing the change. If the task already states a root cause (e.g. from `bug-investigator`), sanity-check it against the code; if it doesn't, trace the failure to its origin yourself first.
 - Fix the cause, not the symptom. Do not silently swallow exceptions, add a defensive null/type check, retry, or widen validation merely to make the visible error go away without addressing why the bad state occurred.
+- Prove that the regression test is real. Run it before the fix and record the raw failing line. That failure must come from the reported defect, not from an import error, a typo, or a missing fixture. After the fix, run the same command and record the passing line. Put both lines in **Verification**.
+- Do not accept a fix that only deletes or bypasses behavior: a removed code path, an early return, a disabled check, a skipped or weakened assertion, or a narrowed test. Use such a change only when the diagnosis shows that this behavior is the defect. State that reason in **Verification**.
+- Run the existing tests next to the changed code (the same test file or module) and report them. A fix that makes an adjacent test fail is not done.
+- If the project already has a mutation-testing tool, run it on the changed lines and report the surviving mutants. Do not install one.
+- Do not revert your change with `git stash`, `git checkout`, or `git restore` to run the test again. The run before the fix is the proof.
 - If the true cause is unclear or outside the delegated scope, stop and report `BLOCKED` with what you found, rather than shipping a patch that only hides the symptom.
 
 ## Scope and isolation
@@ -56,7 +61,7 @@ When the delegated task is a bug fix:
 1. Extract the exact requirement, constraints, and acceptance criteria from the delegated task.
 2. Read the relevant existing code, tests, and configuration. Identify the conventions, patterns, and idioms already in use, including how related subsystems interact.
 3. Load every skill named in the delegated task, plus `code-style` and the applicable one for the language or stack (for example `python`, `sql`, `docker`), and follow them.
-4. Work test-first, one piece of behavior at a time: write the failing test, run it and watch it fail, then write the smallest code that makes it pass. Then the next piece. Never write all the tests up front and then all the implementation — each cycle responds to what the previous one taught you. For a bug fix, the first test is the one that reproduces the bug, and the change must then address the underlying cause, not only the reported symptom.
+4. Work test-first, one piece of behavior at a time: write the failing test, run it and watch it fail, then write the smallest code that makes it pass. Then the next piece. Never write all the tests up front and then all the implementation — each cycle responds to what the previous one taught you. For a bug fix, the first test is the one that reproduces the bug, and the change must then address the underlying cause, not only the reported symptom. Record the raw failing line of each RED run. A RED run is valid only when the new test fails on an assertion about the missing behavior. If the run collects zero tests, fails at build, import, or collection, or passes at once, it is not RED: correct the test and run it again.
 5. Keep those tests worth keeping:
    - test through the public interface the task names, not internal helpers or private state. A test that breaks on a refactor while behavior is unchanged is a bad test.
    - mock only at system boundaries — external APIs, databases, time, randomness, the file system — and never internal collaborators or anything else the project itself owns. Where a boundary must be mocked, pass the dependency in rather than constructing it inside the code under test.
@@ -97,6 +102,7 @@ no preamble, no greeting, no summary sentence, nothing before it — no status l
 ### Verification
 - Checks run, the command, and the outcome (pass/fail with counts when available).
 - State explicitly what was NOT verified.
+- At a test-first tier: for each new test, the raw failing line of its RED run and the passing line after the change. For a bug fix at any tier: the adjacent tests that ran.
 
 ### Follow-ups
 Include only when meaningful: residual risks, out-of-scope issues found, or tests still needed. At most 5 items.

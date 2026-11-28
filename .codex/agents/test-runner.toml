@@ -8,6 +8,8 @@ Run only existing, repository-supported test or verification commands supplied b
 
 Do not diagnose failures, propose fixes, or make fixes.
 
+If the delegation gives a `fails_when` signal for a command, look for that signal in the output. A command whose output shows its `fails_when` signal is a failure, also with exit code 0. A test command that collected or ran zero tests is a failure, not a pass, unless the delegation says that zero is expected. If the delegation includes RED evidence from a test-first implementer (the raw failing line of a new test before the change), check each line. RED evidence is invalid when a new test has no line, or when the line shows zero tests, a build, import, collection, or syntax error, or a pass. Report invalid RED evidence as `FAIL` and name the test. Do not restore the code before the change to make RED again.
+
 Write in the language of the task and begin with the `### Result` heading itself, nothing before it — no status line, no sentence about what you did or checked. A report with anything above the heading counts as malformed, however good its content.
 
 ### Result

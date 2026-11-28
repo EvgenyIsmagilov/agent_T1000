@@ -244,7 +244,8 @@ Two limits are recorded rather than solved:
   mirrors both checks with `OPENCODE_ORCHESTRATION_GATE=0` /
   `OPENCODE_SLICE_GATE=0`.
   A third check refuses `code-writer-t2/t3` unless the prompt also carries
-  `invariant_paths:`, `data_sample:`, `spec_check:`, and `divisible:` lines,
+  `invariant_paths:`, `data_sample:`, `spec_check:`, `divisible:`, and
+  `fails_when:` lines,
   each with a value on the same line that holds a letter or digit
   (`CHECKLIST_RE` in `brief_fields.py`; `none — <reason>` and `n/a` pass).
   `divisible:` is stricter: the value starts with the whole word `yes` or
@@ -284,6 +285,21 @@ Two limits are recorded rather than solved:
   deliberately dropped — upstream runs an env-supplied shell string, and
   reauthorizing a server is the user's action, not a hook's. Kill switch:
   `CLAUDE_MCP_HEALTH=0`.
+- `curated-write-guard.py` (PreToolUse on `Write`): denies a `Write` that cuts
+  a curated file (`TASKS.md`, `DECISIONS.md`, `CLAUDE.md`, `AGENTS.md`, or a
+  `*.md` in a `memory` directory) of 10 or more lines to less than 40% of its
+  lines. `--allow <path>` makes a one-time marker in
+  `~/.claude/state/curated-write-allow/`, valid 15 minutes. The deny text tells
+  the agent to ask the user first. Kill switch: `CLAUDE_WRITE_GUARD=0`; in
+  OpenCode `OPENCODE_WRITE_GUARD=0`.
+
+`curated-write-guard.py` has a twin in `~/.config/opencode/plugins/claude-hooks.js`.
+`tests/claude-hooks/run.mjs` sends one case table to both twins and compares
+the decisions. `mutants.mjs` checks that the tests catch planted defects.
+DSH does not run this guard yet. OpenCode runs plugins on Bun, where
+`fs.realpathSync` is native and returns the on-disk case and Unicode form. The
+OpenCode twin uses `lib/posix-realpath.mjs` (a port of CPython `posixpath.realpath`)
+so that its marker key is the same as the Python key.
 
 All hooks fail open: a bug in a guardrail must never be the reason a normal
 edit or delegation breaks.
