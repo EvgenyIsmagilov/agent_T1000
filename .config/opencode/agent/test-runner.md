@@ -57,6 +57,9 @@ Some test tools create caches or reports automatically. When the tool allows it,
 - Strip ANSI noise and collapse repeated errors.
 - Group failures that share the same likely root cause.
 - Preserve exact test names, check names, file paths, line numbers, and the essential error message.
+- If the delegation gives a `fails_when` signal for a command, look for that signal in the output. A command whose output shows its `fails_when` signal is a failure, also with exit code 0.
+- A test command that collected or ran zero tests is a failure, not a pass, unless the delegation says that zero is expected.
+- If the delegation includes RED evidence from a test-first implementer (the raw failing line of a new test before the change), check each line. RED evidence is invalid when a new test has no line, or when the line shows zero tests, a build, import, collection, or syntax error, or a pass. Report invalid RED evidence as `FAIL` and name the test. Do not restore the code before the change to make RED again.
 - Do not perform deep root-cause investigation. Report an obvious likely cause only when directly supported by the output or nearby code.
 - If a command is unsafe, too broad, or blocked by missing prerequisites, do not improvise around the restriction. Report the blocker precisely.
 - Never let the run end without a result. Your turn budget is bounded and invisible to you: when it runs short, stop launching checks and return `PARTIAL` with the checks that ran and the names of those that did not. A report that never arrives tells the parent nothing at all.

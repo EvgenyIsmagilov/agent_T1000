@@ -29,7 +29,7 @@ def load_hook() -> ModuleType:
     return module
 
 
-FULL_CHECKLIST = "invariant_paths: a\ndata_sample: b\nspec_check: c\ndivisible: no \u2014 d\n"
+FULL_CHECKLIST = "invariant_paths: a\ndata_sample: b\nspec_check: c\ndivisible: no \u2014 d\nfails_when: non-zero exit\n"
 
 
 class SliceGateTests(unittest.TestCase):
@@ -115,7 +115,7 @@ class SliceGateTests(unittest.TestCase):
     def test_checklist_denies_t2_t3_when_lines_missing(self):
         lines = FULL_CHECKLIST.splitlines()
         for agent in ("code-writer-t2", "code-writer-t3"):
-            for drop in ([0], [1], [2], [3], [0, 1], [0, 1, 2, 3]):
+            for drop in ([0], [1], [2], [3], [4], [0, 1], [0, 1, 2, 3, 4]):
                 kept = [l for i, l in enumerate(lines) if i not in drop]
                 prompt = "slice_id: foo\n" + "\n".join(kept)
                 decision, reason = self.run_hook({"subagent_type": agent, "prompt": prompt})
@@ -131,8 +131,8 @@ class SliceGateTests(unittest.TestCase):
     def test_checklist_allows_valid_forms_of_all_fields(self):
         for block in (
             FULL_CHECKLIST,
-            "invariant_paths: none \u2014 single file\ndata_sample: n/a\nspec_check: none - no ticket\ndivisible: no - single file\n",
-            "- invariant_paths: a\n* `data_sample`: b\n  `spec_check` = c\n  divisible: no, d\n",
+            "invariant_paths: none \u2014 single file\ndata_sample: n/a\nspec_check: none - no ticket\ndivisible: no - single file\nfails_when: n/a \u2014 no command\n",
+            "- invariant_paths: a\n* `data_sample`: b\n  `spec_check` = c\n  divisible: no, d\n  - `fails_when`: \"0 passed\"\n",
             FULL_CHECKLIST.replace("divisible: no \u2014 d", "divisible: no \u2014 one parser"),
             FULL_CHECKLIST.replace("divisible: no \u2014 d", "- `divisible`: yes, three independent modules"),
             FULL_CHECKLIST.replace("divisible: no \u2014 d", "DIVISIBLE = No (shared invariant)"),
@@ -145,7 +145,7 @@ class SliceGateTests(unittest.TestCase):
             self.assertEqual(decision, "allow", block)
 
     def test_divisible_needs_yes_or_no_and_reason(self):
-        head = "slice_id: foo\ninvariant_paths: a\ndata_sample: b\nspec_check: c\n"
+        head = "slice_id: foo\ninvariant_paths: a\ndata_sample: b\nspec_check: c\nfails_when: x\n"
         for value in ("divisible: yes", "divisible: no", "divisible: maybe \u2014 x",
                       "divisible: yesterday \u2014 x", "divisible:", "divisible: none \u2014 x",
                       "divisible: yes \u2014", "divisible: `yes`",
@@ -157,17 +157,38 @@ class SliceGateTests(unittest.TestCase):
         self.assertEqual(decision, "deny")
 
     def test_checklist_denies_empty_value_and_prose_mention(self):
-        prompt = "slice_id: foo\ninvariant_paths: a\ndata_sample: b\ndivisible: no - x\nspec_check:   \n"
+        prompt = "slice_id: foo\ninvariant_paths: a\ndata_sample: b\ndivisible: no - x\nfails_when: x\nspec_check:   \n"
         decision, reason = self.run_hook({"subagent_type": "code-writer-t2", "prompt": prompt})
         self.assertEqual(decision, "deny")
         self.assertIn("spec_check", reason)
         for junk in ("`", "``", ":", "-", "`-`"):
-            prompt = f"slice_id: foo\ninvariant_paths: a\ndata_sample: b\ndivisible: no - x\nspec_check:{junk}\n"
+            prompt = f"slice_id: foo\ninvariant_paths: a\ndata_sample: b\ndivisible: no - x\nfails_when: x\nspec_check:{junk}\n"
             decision, _ = self.run_hook({"subagent_type": "code-writer-t2", "prompt": prompt})
             self.assertEqual(decision, "deny", junk)
         prose = "slice_id: foo\nFill the spec_check: line, data_sample: and invariant_paths: x here\n"
         decision, _ = self.run_hook({"subagent_type": "code-writer-t2", "prompt": prose})
         self.assertEqual(decision, "deny")
+
+    def test_fails_when_is_required_and_needs_a_value(self):
+        old_four = "slice_id: foo\ninvariant_paths: a\ndata_sample: b\nspec_check: c\ndivisible: no \u2014 d\n"
+        decision, reason = self.run_hook({"subagent_type": "code-writer-t2", "prompt": old_four})
+        self.assertEqual(decision, "deny")
+        self.assertIn("fails_when", reason.split("Добавь")[0])
+        self.assertIn("n/a \u2014", reason)
+        for junk in ("", "   ", "\u2014", "`", "-", "`-`"):
+            decision, reason = self.run_hook(
+                {"subagent_type": "code-writer-t3", "prompt": old_four + f"fails_when:{junk}\n"}
+            )
+            self.assertEqual(decision, "deny", junk)
+            self.assertIn("fails_when", reason.split("Добавь")[0])
+        prose = old_four + "Add a fails_when: line with the failure signal here\n"
+        decision, _ = self.run_hook({"subagent_type": "code-writer-t2", "prompt": prose})
+        self.assertEqual(decision, "deny")
+        decision, _ = self.run_hook(
+            {"subagent_type": "code-writer-t2", "prompt": old_four},
+            env={"CLAUDE_BRIEF_CHECKLIST_GATE": "0"},
+        )
+        self.assertEqual(decision, "allow")
 
     def test_checklist_does_not_gate_t1_or_test_runner(self):
         for agent in ("code-writer-t1", "test-runner"):
