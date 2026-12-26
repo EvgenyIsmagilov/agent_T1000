@@ -31,7 +31,7 @@ flowchart TD
     subgraph Validate["Validation & review"]
         TR["test-runner<br/>haiku · low"]
         BI["bug-investigator<br/>sonnet · high<br/>cause unknown → diagnoses it"]
-        CR["reviewer<br/>fable 5.1 · xhigh<br/>code-review + sql-review / appsec-review as needed<br/>cause already found → fix goes straight to executor"]
+        CR["reviewer<br/>opus 5.6 · xhigh<br/>code-review + sql-review / appsec-review as needed<br/>cause already found → fix goes straight to executor"]
     end
 
     subgraph Research["Research & search (read-only)"]

@@ -2,7 +2,7 @@
 name: reviewer
 description: Independent, adversarial, read-only review gate for code, SQL, and security. Use before accepting, merging, or declaring any code change complete; task-orchestration runs it once per slice that changed code, however small. Loads code-review plus the conditional skills the change calls for and returns one verdict. Never edits files or executes production workloads.
 tools: Read, Grep, Glob, Bash, Skill, mcp__trino__explain_query
-model: claude-fable-5-2
+model: claude-opus-5-6
 maxTurns: 120
 effort: xhigh
 hooks:

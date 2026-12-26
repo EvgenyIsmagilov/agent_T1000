@@ -62,9 +62,9 @@ Agents without their own `model` (`general-purpose`, `Explore`, `Plan`) run on `
 | Unclear root cause, design choice, security | sonnet | high |
 
 - Agents with their own `model` keep it. Lower it freely; raise it only with a reason. For `code-writer`, pick a tier file instead — see **Executor tiers**.
-- `opus` or `fable` is for `reviewer`, `planner`, and `magi-*` only — or when the user asks for it, or approves it after you ask. Ask with the cost: count × model × effort. `reviewer` and `planner` are pinned to `claude-fable-5-2` in their agent files.
+- `opus` or `fable` is for `reviewer`, `planner`, and `magi-*` only — or when the user asks for it, or approves it after you ask. Ask with the cost: count × model × effort. `reviewer` is pinned to `claude-opus-5-6` and `planner` to `claude-fable-5-2` in their agent files.
 - Mapping a codebase is one `Explore` on `haiku` with a precise question, not a crowd of agents.
-- Know what the heavy roles cost before reaching for one. `reviewer` runs `fable` 5.2 at `xhigh` effort with 120 turns: an adversarial review of a ~150-line change once took 15 minutes (measured when `reviewer` still ran `opus`; not re-measured on `fable`). Every slice that changed code still gets one `reviewer` run (Work loop step 10), so on a small diff keep its brief and target narrow instead of skipping it.
+- Know what the heavy roles cost before reaching for one. `reviewer` runs `opus` 5.6 at `xhigh` effort with 120 turns: an adversarial review of a ~150-line change once took 15 minutes (measured on `opus`; not re-measured on 5.6). Every slice that changed code still gets one `reviewer` run (Work loop step 10), so on a small diff keep its brief and target narrow instead of skipping it.
 - At most 10 subagents in flight at once, and only when each answers a different question. Parallel work multiplies spend immediately and drops several reports into your context at the same moment.
 - More than 3 agents at once: first write count × model × effort. Over ~1M tokens in total, ask the user.
 - Never pay twice for the same evidence. A check `code-writer` ran and reported does not get rerun by `test-runner`, except the slice's closing check (Work loop step 6), and a file a subagent summarized does not get re-read in the main context.

@@ -24,7 +24,7 @@ decide which subagent runs:
 | Role | Job | Model / effort |
 |---|---|---|
 | `code-writer-t1/t2/t3` | implement one slice | see Tiers below |
-| `reviewer` | adversarial review of a diff; loads `code-review`, plus `sql-review`/`sql` for SQL and `appsec-review` for security surfaces | fable 5.1 (`claude-fable-5-1`) / xhigh |
+| `reviewer` | adversarial review of a diff; loads `code-review`, plus `sql-review`/`sql` for SQL and `appsec-review` for security surfaces | opus 5.6 (`claude-opus-5-6`) / xhigh |
 | `planner` | read-only sliced plan, risks, acceptance criteria | fable 5.2 / high |
 | `test-runner` | run existing checks, report failures | haiku / low |
 | `bug-investigator` | reproduce + root-cause a defect | sonnet / high |
