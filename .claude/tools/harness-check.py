@@ -79,15 +79,41 @@ try:
 except json.JSONDecodeError:
     parsed = False
     problems.append("opencode.jsonc does not parse as JSON")
+
+
+def skill_rules(config: object) -> list[tuple[str, str]] | None:
+    # Пары (имя, эффект) по порядку из V2 `permissions` или V1 `permission.skill`; None, если правил нет.
+    # Если есть оба формата, главный V2: это текущий формат OpenCode. Кривые записи пропускаются.
+    if not isinstance(config, dict):
+        return None
+    entries = config.get("permissions")
+    v2 = [(e.get("resource"), e.get("effect")) for e in (entries if isinstance(entries, list) else [])
+          if isinstance(e, dict) and e.get("action") == "skill"]
+    v2 = [(name, effect) for name, effect in v2 if isinstance(name, str) and isinstance(effect, str)]
+    if v2:
+        return v2
+    permission = config.get("permission")
+    v1 = permission.get("skill") if isinstance(permission, dict) else None
+    if not isinstance(v1, dict):
+        return None
+    return [(name, effect) for name, effect in v1.items() if isinstance(effect, str)]
+
+
 allow: set[str] = set()
+named: set[str] = set()
 if parsed:
-    permission = config.get("permission") if isinstance(config, dict) else None
-    skill_rules = permission.get("skill") if isinstance(permission, dict) else None
-    # Без блока permission.skill список разрешений пуст; остальные проверки продолжаются.
-    if isinstance(skill_rules, dict):
-        allow = {name for name, rule in skill_rules.items() if rule == "allow" and re.fullmatch(r"[a-z0-9-]+", name)}
-    else:
+    rules = skill_rules(config)
+    # Без правил для навыков список разрешений пуст; остальные проверки продолжаются.
+    if rules is None:
         problems.append("opencode.jsonc has no skill allowlist")
+    else:
+        # Правила идут по порядку, побеждает последнее совпавшее; "*" меняет все имена, названные раньше.
+        for name, effect in rules:
+            if name == "*":
+                allow = set(named) if effect == "allow" else set()
+            elif re.fullmatch(r"[a-z0-9-]+", name):
+                named.add(name)
+                (allow.add if effect == "allow" else allow.discard)(name)
 opencode_sk = (claude_sk & allow) | skills(O / "skills")
 missing_allow = allow - claude_sk - skills(O / "skills")
 if missing_allow:
