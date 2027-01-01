@@ -81,7 +81,7 @@ def log_event(file_path, decision, reason, sections=None):
     """Path and decision only. The payload may hold anything, so it never lands here."""
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a") as handle:
+        with LOG_PATH.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "file_path": file_path,
@@ -157,7 +157,7 @@ def main():
         allow()
         return
 
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("tool_name") not in ("Edit", "Write"):
         allow()
         return
@@ -187,7 +187,7 @@ def main():
         return
 
     try:
-        current = Path(file_path).read_text(errors="replace")
+        current = Path(file_path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         allow()  # cannot read it, so cannot judge it
         return

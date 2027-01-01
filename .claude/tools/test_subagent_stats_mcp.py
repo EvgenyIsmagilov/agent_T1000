@@ -4,6 +4,9 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -329,3 +332,22 @@ def test_contract_floor_never_exceeds_limit(tmp_path: Path, agents_dir: Path, mo
   rows = [rec(1, "a", "DONE", None, contract_reasons=[f"r{i:02d}"]) for i in range(30)]
   s = mcp.build_summary(write_log(tmp_path / "r.jsonl", rows), 24)
   assert len(s["fail_reasons"]) == mcp.FAIL_REASONS_LIMIT
+
+
+def test_server_process_reads_a_non_ascii_log_and_request_as_utf8(tmp_path: Path) -> None:
+  log = tmp_path / "runs.jsonl"
+  log.write_text(json.dumps(rec(1, "агент-И", "PASS", "s1"), ensure_ascii=False) + "\n", encoding="utf-8")
+  env = os.environ | {"SUBAGENT_RUNS_LOG": str(log), "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1251"}
+  requests = [
+    {"jsonrpc": "2.0", "id": "запрос-И", "method": "ping"},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "get_runs_summary", "arguments": {}}},
+  ]
+  result = subprocess.run(
+    [sys.executable, "-B", str(MODULE_PATH)], capture_output=True, env=env, timeout=60,
+    input="".join(json.dumps(r, ensure_ascii=False) + "\n" for r in requests).encode("utf-8"),
+  )
+  assert result.returncode == 0, result.stderr
+  ping, summary = (json.loads(line) for line in result.stdout.splitlines())
+  assert ping["id"] == "запрос-И"
+  by_agent = json.loads(summary["result"]["content"][0]["text"])["by_agent_type"]
+  assert [agent["agent_type"] for agent in by_agent] == ["агент-И"]

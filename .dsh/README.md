@@ -13,9 +13,9 @@ DSH has no named subagents. Each role needs one `@deepseek-ai/dsh-tool-subagent`
 
 - `../.claude/tools/gen_dsh.py` is the generator. Use `--dry-run` to see the changes. Use `--write` to apply them. Close the DSH app before you use `--write`, because the app rewrites the patch file.
 - `../.claude/tools/test_gen_dsh.py` tests the generator.
-- `../.claude/hooks/dsh-hooks.json` is the hook configuration for `@deepseek-ai/dsh-hooks-claude-code`.
+- `../macos/.claude/hooks/dsh-hooks.json` and `../windows/.claude/hooks/dsh-hooks.json` are the hook configurations for `@deepseek-ai/dsh-hooks-claude-code`. Use the file for your system. The Windows commands use PowerShell.
 - `../.claude/hooks/dsh_adapter.py` runs the Claude Code hook scripts under DSH.
-- The command lines in `dsh-hooks.json` contain the placeholder `/Users/USER`. Replace it with your home directory before you use the file.
+- The command lines in `dsh-hooks.json` contain a placeholder: `/Users/USER` on macOS and `C:/Users/USER` on Windows. Replace it with your home directory before you use the file.
 
 ## What is not in this directory
 

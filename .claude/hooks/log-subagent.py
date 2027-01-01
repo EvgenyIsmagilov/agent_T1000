@@ -68,6 +68,11 @@ ROLE_CONTRACTS: dict[str, RoleContract] = {
         "statuses": ("DONE", "PARTIAL", "BLOCKED"),
         "required": ("result", "answer", "sources"),
     },
+    "bulk-reader": {
+        "heading": "result",
+        "statuses": ("DONE", "PARTIAL", "BLOCKED"),
+        "required": ("result", "answer", "read"),
+    },
     "docs-researcher": {
         "heading": "result",
         "statuses": ("DONE", "PARTIAL", "BLOCKED"),
@@ -166,7 +171,7 @@ def log_skipped(data, reason):
     }
     path = skipped_log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
@@ -179,7 +184,7 @@ def effort_level(effort):
 
 def first_user_text(path) -> str:
     """The delegation prompt, which the subagent transcript opens with."""
-    with Path(path).open() as f:
+    with Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -577,7 +582,7 @@ def transcript_stats(path):
     # the same file. Text after the handback's tool_result (CLI 2.1.284) is fine.
     usage_by_id: dict[str, dict] = {}
     unnamed_usages: list[dict] = []
-    with Path(path).open() as f:
+    with Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -629,7 +634,7 @@ def transcript_stats(path):
 
 
 def main():
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("hook_event_name") not in (None, "SubagentStop"):
         return
 
@@ -685,7 +690,7 @@ def main():
 
     path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 

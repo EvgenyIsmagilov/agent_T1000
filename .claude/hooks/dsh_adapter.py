@@ -29,30 +29,44 @@ A child agent has its own session_id, hence its own empty file: it must load the
 itself to delegate to gated roles.
 
 State dir. DSH runs a hook in its workspace-write sandbox, which lets it write only under
-the project root, /tmp and the temp dir, so state kept in ~/.claude/logs fails exactly
-where the gate needs it. The dir is /tmp/dsh-claude-state-<uid>, mode 700: /tmp rather than
-the temp dir because on macOS TMPDIR differs per process, the uid because /tmp is shared.
-Only when /tmp refuses the write does the temp dir's twin of it take over. A dir that is a
-link, someone else's or open to others is refused: its owner could read or forge the state.
-DSH_ADAPTER_STATE_DIR replaces the whole choice (the tests use it). A cleaned /tmp costs one
-reload of the skill: the file comes back empty and the gate denies until track-skill sees it.
-If no state file can be created or read, the gate cannot see the doctrine, so it DENIES
-(exit 2, the reason names the paths) rather than fail open, except where the hook never reads
-the state: an exempt role (the hook's own list) or CLAUDE_ORCHESTRATION_GATE=0.
+the configured workspace root and a per-invocation temp dir, so state kept in
+~/.claude/logs fails exactly where the gate needs it. On POSIX the dir is
+/tmp/dsh-claude-state-<uid>, mode 700: /tmp rather than the temp dir because on macOS TMPDIR
+differs per process, the uid because /tmp is shared. Only when /tmp refuses the write does
+the temp dir's twin of it take over. On Windows state must survive between hook invocations,
+and the sandbox temp does not: the dir is
+<DSH home>/hooks-state/dsh-claude-state-v2-<user>-<hash>, where the DSH home is $DSH_HOME when
+set and ~/.dsh otherwise. The v2 name keeps a dir created by the unversioned build (which may
+hold a protected DACL) from being reused. There is no /tmp and no os.getuid() there. A dir
+that is a link, a Windows junction or another reparse point, someone else's or open to others
+is refused: its owner could read or forge the state. Windows also refuses such a reparse point
+at the DSH home (without DSH_HOME: the profile home and .dsh) or at hooks-state, so those
+cannot redirect the state; a junction above the profile (a redirected C:/Users) does not block
+it. Windows has no stdlib check for the owner or the ACL: the dir relies on the user profile
+ACL and is created with the default mode so it inherits that ACL (mode 0o700 would set a
+protected DACL without the hook sandbox's workspace SID). DSH_ADAPTER_STATE_DIR replaces the
+whole choice (the tests use it). A cleaned state dir costs one reload of the skill: the file
+comes back empty and the gate denies until track-skill sees it. If no state file can be created
+or read, the gate cannot see the doctrine, so it DENIES (exit 2, the reason names the paths)
+rather than fail open, except where the hook never reads the state: an exempt role (the hook's
+own list) or CLAUDE_ORCHESTRATION_GATE=0.
 
 Failure policy. DSH treats every exit code except 2 as "the hook failed, go on", so
 a crash would silently switch a guard off. Any adapter failure (bad JSON, unmapped
 tool, missing/crashing/hanging hook script, unknown target) therefore exits 2 for
-the security guards (trino-guardrail, config-protection) and exits 0 with a note on
-stderr for the rest. log-run never blocks; track-skill never blocks the skill load.
+the security guards and the doctrine gate (trino-guardrail, config-protection,
+require-orchestration) and exits 0 with a note on stderr for the rest. A broken state file does not fail
+the gate open when the check for an exempt role cannot be made either: that check
+fails closed too. log-run never blocks; track-skill never blocks the skill load.
 
-Written to run on the python3 DSH may find on its PATH, including the macOS 3.9:
+Written to run on the python3 DSH may find on its PATH, including the macOS 3.9 and Windows:
 annotations stay lazy and log-subagent.py is loaded with lazy annotations too.
 """
 from __future__ import annotations
 
 import __future__
 import errno
+import hashlib
 import json
 import os
 import re
@@ -70,13 +84,13 @@ Payload = dict[str, Any]  # JSON харнесса: схема не фиксир�
 HOOKS_DIR = Path(__file__).resolve().parent
 SKILL_NAME = "task-orchestration"
 BLOCK = 2  # код выхода, которым DSH блокирует вызов
-STATE_DIR_ENV = "DSH_ADAPTER_STATE_DIR"  # заменяет каталог состояния целиком: тесты не трогают /tmp
+STATE_DIR_ENV = "DSH_ADAPTER_STATE_DIR"  # заменяет каталог состояния целиком: тесты не трогают /tmp и temp
 GATE_OFF_ENV = "CLAUDE_ORCHESTRATION_GATE"  # выключатель самого хука: при 0 он не читает транскрипт
 RUNS_LOG = "dsh-subagent-runs.jsonl"
 
 HOOK_TARGETS = ("trino-guardrail", "check-file-size", "config-protection", "require-orchestration")
 OWN_TARGETS = ("track-skill", "log-run")
-FAIL_OPEN = ("check-file-size", "require-orchestration", "track-skill", "log-run")
+FAIL_OPEN = ("check-file-size", "track-skill", "log-run")
 
 # Таймаут хука в DSH 10 с, а убитый по таймауту хук DSH считает «не решил»: уложиться раньше,
 # чтобы сбой охранника стал отказом, а не молчаливым пропуском.
@@ -127,17 +141,59 @@ def load_hook_module(filename: str) -> ModuleType:
 
 
 def temp_base() -> str:
+  """The process temp dir, POSIX fallback only: Windows keeps its state under the DSH home."""
   try:
     return tempfile.gettempdir()
   except OSError:  # нет ни одного каталога для записи (песочница read-only): /tmp сам вернёт понятную ошибку
     return "/tmp"
 
 
+def windows_state_name() -> str:
+  """Per-user versioned state dir name on Windows: a sanitized user name and a short hash of it.
+
+  v2: the unversioned build created its dir with 0o700, a protected DACL the hook sandbox cannot
+  write under; a new name leaves that stale dir alone instead of reusing its ACL.
+  """
+  user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+  safe = re.sub(r"[^A-Za-z0-9._-]", "_", user)[:32] or "user"
+  seed = user or os.environ.get("USERPROFILE") or os.environ.get("HOME") or "user"
+  return f"dsh-claude-state-v2-{safe}-{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:12]}"
+
+
+def windows_state_dir() -> Path:
+  """Persistent Windows state dir under the DSH home: $DSH_HOME wins, else ~/.dsh; hooks-state holds it.
+
+  Only the chain the adapter controls is checked for links: the DSH home and hooks-state, plus the
+  profile home when the DSH home is ~/.dsh. An ancestor above the profile (a redirected C:\\Users)
+  is not checked, so it cannot block the gate.
+  """
+  dsh_home_env = os.environ.get("DSH_HOME")
+  if dsh_home_env:
+    home = Path(dsh_home_env)
+    chain = (home,)
+  else:
+    try:
+      profile = Path.home()
+    except RuntimeError as error:
+      raise OSError(errno.ENOENT, "cannot resolve the home directory") from error
+    home = profile / ".dsh"
+    chain = (profile, home)
+  hooks_state = home / "hooks-state"
+  check_no_reparse_chain((*chain, hooks_state))
+  return hooks_state / windows_state_name()
+
+
 def state_dir_candidates() -> Iterator[Path]:
-  """State dirs, best first: /tmp is the same for every process, TMPDIR on macOS is not."""
+  """State dirs, best first: POSIX /tmp, or the Windows DSH home's hooks-state.
+
+  DSH_ADAPTER_STATE_DIR replaces the whole choice on every platform.
+  """
   override = os.environ.get(STATE_DIR_ENV)
   if override:
     yield Path(override)
+    return
+  if os.name == "nt":
+    yield windows_state_dir()
     return
   name = f"dsh-claude-state-{os.getuid()}"
   yield Path("/tmp") / name
@@ -146,26 +202,64 @@ def state_dir_candidates() -> Iterator[Path]:
     yield Path(base) / name
 
 
+def is_link_or_reparse_point(info: os.stat_result) -> bool:
+  """True for a symlink or a Windows junction/reparse point: lstat reports them without following."""
+  if stat.S_ISLNK(info.st_mode):
+    return True
+  return bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def check_no_reparse_chain(paths: tuple[Path, ...]) -> None:
+  """Reject an existing symlink, junction or other reparse point at any controlled state-chain dir."""
+  for path in paths:
+    try:
+      info = path.lstat()
+    except OSError:
+      continue  # ещё не создан: mkdir создаст его обычным каталогом
+    if is_link_or_reparse_point(info):
+      raise PermissionError(errno.EACCES, "state dir chain is a link or reparse point", str(path))
+
+
 def private_dir(path: Path) -> None:
-  """Create `path` for this user alone; one that already exists must be a real dir of ours, shut to others."""
-  path.mkdir(mode=0o700, exist_ok=True)
+  """Create `path` (and any missing parent) for this user alone; an existing one must be a real dir of ours.
+
+  POSIX checks the owner uid and the mode bits and creates the dir 0o700. Windows has no stdlib
+  owner or ACL check: it relies on the user profile ACL, creates the dir with the default mode so
+  it inherits that ACL (mode 0o700 would set a protected DACL without the hook sandbox's workspace
+  SID), and refuses a non-dir or a reparse point at this dir (windows_state_dir checks the chain).
+  """
+  if os.name == "nt":
+    # 0o700 on Windows makes os.mkdir set a protected DACL without the workspace SID: the hook
+    # sandbox could not create the state file inside; the default mode inherits the parent ACL.
+    path.mkdir(exist_ok=True, parents=True)
+  else:
+    path.mkdir(mode=0o700, exist_ok=True, parents=True)
   info = path.lstat()
-  if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+  if not stat.S_ISDIR(info.st_mode) or is_link_or_reparse_point(info):
+    raise PermissionError(errno.EACCES, "not a private directory of this user", str(path))
+  if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
     raise PermissionError(errno.EACCES, "not a private directory of this user", str(path))
 
 
 def state_file(name: str) -> Path:
   """`name` in the first state dir that works, created empty when missing; StateError names every failure."""
   failures: list[str] = []
-  for directory in state_dir_candidates():
-    try:
-      private_dir(directory)
-      path = directory / name
-      os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))  # файл читается и пишется, иначе это отказ
-      return path
-    except OSError as error:
-      failures.append(f"{error.filename or directory}: {error.strerror or error}")
-  raise StateError("; ".join(failures))
+  try:
+    for directory in state_dir_candidates():
+      try:
+        private_dir(directory)
+        path = directory / name
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))  # файл читается и пишется, иначе это отказ
+        return path
+      except OSError as error:
+        where = directory
+        if error.filename and str(error.filename) != str(directory):
+          where = f"{directory} ({error.filename})"
+        failures.append(f"{where}: {error.strerror or error}")
+  except OSError as error:  # кандидат не вычислился: нет home/temp или ссылка в цепочке
+    where = f"{error.filename}: " if error.filename else ""
+    failures.append(f"state dir: {where}{error.strerror or error}")
+  raise StateError("; ".join(failures) or "no state dir candidate")
 
 
 def session_file_name(data: Payload) -> str:
@@ -201,8 +295,15 @@ def claude_payload(target: str, data: Payload) -> Payload:
     payload["tool_input"] = {**(data.get("tool_input") or {}), "subagent_type": role}
     try:
       payload["transcript_path"] = str(state_file(session_file_name(data)))
-    except StateError:
-      if gate_reads_state(role):
+    except StateError as state_error:
+      try:
+        reads_state = gate_reads_state(role)
+      except Exception as error:
+        # Роль не доказала, что она освобождена: без списка исключений гейт закрыт.
+        raise StateError(
+          f"{state_error}; cannot tell whether role {role} reads the state: {type(error).__name__}: {error}"
+        ) from error
+      if reads_state:
         raise
       payload["transcript_path"] = ""  # хук решит и без него: отказывать нечему
   else:
@@ -295,8 +396,8 @@ def dispatch(target: str, data: Payload) -> int:
     except StateError as error:
       # Без файла состояния гейт не видит доктрину, а тихий пропуск отключил бы его: отказ с причиной.
       note(
-        f"{target}: вызов заблокирован (fail closed): гейт не может создать файл состояния сессии "
-        f"({error}) и не проверит, что навык {SKILL_NAME} загружен. Это сбой окружения: "
+        f"{target}: вызов заблокирован (fail closed): гейт не может открыть состояние сессии "
+        f"({error}) и проверить, что навык {SKILL_NAME} загружен. Это сбой окружения: "
         "повтор вызова не поможет, сообщи пользователю."
       )
       return BLOCK

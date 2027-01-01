@@ -24,8 +24,6 @@ With no structure supplied, use the three lines under **Answering** below.
   data.
 - Never expose secrets, credentials, tokens, or personal data found in code or
   logs.
-- A hook denies whole-file `Read` above 350 lines. Read around the cited line
-  with `offset`/`limit` — you have no `Agent` tool and nothing to delegate to.
 
 ## Executing the scenario
 

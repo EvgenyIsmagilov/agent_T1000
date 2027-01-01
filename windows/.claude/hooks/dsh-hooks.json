@@ -2,31 +2,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__trino__execute_query|mcp__trino__explain_query",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /Users/USER/.claude/hooks/dsh_adapter.py trino-guardrail || exit 2",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "read",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /Users/USER/.claude/hooks/dsh_adapter.py check-file-size",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "edit|write",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/USER/.claude/hooks/dsh_adapter.py config-protection || exit 2",
+            "command": "try { python3 C:/Users/USER/.claude/hooks/dsh_adapter.py config-protection; if ($LASTEXITCODE -ne 0) { exit 2 } } catch { exit 2 }",
             "timeout": 10
           }
         ]
@@ -36,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/USER/.claude/hooks/dsh_adapter.py track-skill",
+            "command": "python3 C:/Users/USER/.claude/hooks/dsh_adapter.py track-skill",
             "timeout": 10
           }
         ]
@@ -46,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/USER/.claude/hooks/dsh_adapter.py require-orchestration",
+            "command": "try { python3 C:/Users/USER/.claude/hooks/dsh_adapter.py require-orchestration; if ($LASTEXITCODE -ne 0) { exit 2 } } catch { exit 2 }",
             "timeout": 10
           }
         ]
@@ -58,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/USER/.claude/hooks/dsh_adapter.py log-run",
+            "command": "python3 C:/Users/USER/.claude/hooks/dsh_adapter.py log-run",
             "timeout": 30
           }
         ]

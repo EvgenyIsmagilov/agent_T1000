@@ -81,7 +81,7 @@ Load `code-tier-assessment` before writing the brief and classify the slice agai
 
 ## Reading large files
 
-A `PreToolUse` hook may deny whole-file `read` calls above 350 lines (see the end of this skill for whether hooks are active). Plan around it: read with `offset`/`limit` on the region you need, or delegate the reading and take back the summary. When a brief points at a large file, name the region that matters.
+A large file costs context. Read the whole file when you need all of it. Otherwise read with `offset`/`limit` on the region you need, or delegate the reading and take back the summary. When a brief points at a large file, name the region that matters.
 
 ## Task brief
 
@@ -181,8 +181,8 @@ A valid `PARTIAL` is a legitimate report. An empty report is unusable; a malform
 
 ## What DSH does and does not enforce
 
-- **Hooks** run only if the profile mounts `@deepseek-ai/dsh-hooks-claude-code` with `~/.claude/hooks/dsh-hooks.json`, through the adapter `~/.claude/hooks/dsh_adapter.py`. When active they cover: Trino project scope (the DDL/DML guard lives in the project's own repo hook and does not run here), protected-config edits, whole-file reads over 350 lines, and the delegation gate (doctrine loaded + `slice_id`, plus `invariant_paths`, `data_sample`, `spec_check`, `divisible`, and `fails_when` for `code-writer-t2/t3`) on the ten role tools and on the generic `subagent` tool. `subagent_fork` is disabled in the profile. Whether hooks fire for tool calls made inside a subagent is unverified.
-- **Delegation gate:** it remembers that `task-orchestration` was loaded in `/tmp/dsh-claude-state-<uid>/` per session. A subagent has its own session, so it loads the skill itself if it delegates. If that state cannot be written, gated calls are denied with the path named — fix the path, do not route around the gate.
+- **Hooks** run only if the profile mounts `@deepseek-ai/dsh-hooks-claude-code` with `~/.claude/hooks/dsh-hooks.json`, through the adapter `~/.claude/hooks/dsh_adapter.py`. When active they cover: Trino project scope (the DDL/DML guard lives in the project's own repo hook and does not run here), protected-config edits, and the delegation gate (doctrine loaded + `slice_id`, plus `invariant_paths`, `data_sample`, `spec_check`, `divisible`, and `fails_when` for `code-writer-t2/t3`) on the ten role tools and on the generic `subagent` tool. `subagent_fork` is disabled in the profile. Whether hooks fire for tool calls made inside a subagent is unverified.
+- **Delegation gate:** it remembers that `task-orchestration` was loaded in `/tmp/dsh-claude-state-<uid>/` (on Windows: `<DSH home>/hooks-state/`) per session. A subagent has its own session, so it loads the skill itself if it delegates. If that state cannot be written, gated calls are denied with the path named — fix the path, do not route around the gate.
 - **Not enforced at all here:** the reviewer's read-only `bash` allowlist (DSH tool events do not say which role made the call). The `reviewer` must keep to read-only commands by its own instructions.
-- **Run log:** when hooks are active, role calls are logged with role, `slice_id`, and report-contract status — no tokens, no turns. Under DSH's default hook sandbox `~/.claude/logs` is not writable, so the log lands in `/tmp/dsh-claude-state-<uid>/dsh-subagent-runs.jsonl`, which macOS may clean. `agent-stats.py` and `first-pass.py` do not read it.
+- **Run log:** when hooks are active, role calls are logged with role, `slice_id`, and report-contract status — no tokens, no turns. Under DSH's default hook sandbox `~/.claude/logs` is not writable, so the log lands in `/tmp/dsh-claude-state-<uid>/dsh-subagent-runs.jsonl`, which macOS may clean. On Windows it is in the state directory in `<DSH home>/hooks-state/`. `agent-stats.py` and `first-pass.py` do not read it.
 - **Tool filters** per role come from the profile. Whether they also hide preset-scoped tools is unverified; do not rely on them as the only guard.

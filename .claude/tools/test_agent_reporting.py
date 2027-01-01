@@ -239,6 +239,12 @@ class ReportContractTests(unittest.TestCase):
         self.assertEqual(verdict, "HOLDS")
 
 
+class BulkReaderContractTests(unittest.TestCase):
+    def test_a_report_without_the_contract_is_invalid(self) -> None:
+        _, _, status, reasons = HOOK.validate_report("bulk-reader", True, "Sure, here is what I found...")
+        self.assertEqual(status, "invalid", reasons)
+
+
 class GoldenReportFixtureTests(unittest.TestCase):
     """Every role in ROLE_CONTRACTS must have a golden valid/malformed pair.
 
@@ -427,7 +433,7 @@ class HookAndStatsTests(unittest.TestCase):
             log.write_text("".join(json.dumps(record) + "\n" for record in records))
             result = subprocess.run(
                 [sys.executable, "-B", str(STATS_PATH), "--log", str(log)],
-                text=True, capture_output=True, check=True,
+                text=True, encoding="utf-8", capture_output=True, check=True,
             )
             self.assertIn("ФОРМАТ ОТЧЁТОВ", result.stdout)
             self.assertIn("unknown/legacy:1", result.stdout)
@@ -453,7 +459,7 @@ class HookAndStatsTests(unittest.TestCase):
             log.write_text("".join(json.dumps(record) + "\n" for record in records))
             result = subprocess.run(
                 [sys.executable, "-B", str(STATS_PATH), "--log", str(log)],
-                text=True, capture_output=True, check=True,
+                text=True, encoding="utf-8", capture_output=True, check=True,
             )
             self.assertIn("ПОДОЗРИТЕЛЬНЫЕ — 1 из 2", result.stdout)
             self.assertIn(
@@ -474,7 +480,7 @@ class HookAndStatsTests(unittest.TestCase):
             log.write_text("".join(json.dumps(record) + "\n" for record in records))
             result = subprocess.run(
                 [sys.executable, "-B", str(STATS_PATH), "--log", str(log)],
-                text=True, capture_output=True, check=True,
+                text=True, encoding="utf-8", capture_output=True, check=True,
             )
             self.assertIn("ПОДОЗРИТЕЛЬНЫЕ — 0 из 1", result.stdout)
             self.assertIn(
@@ -857,6 +863,93 @@ class TierOfTests(unittest.TestCase):
         for rec, expected in cases:
             with self.subTest(rec=rec):
                 self.assertEqual(FIRST_PASS.tier_of(rec), expected)
+
+
+class Utf8Tests(unittest.TestCase):
+    """Сырой UTF-8 на stdin и в транскрипте при кодовой странице cp1251."""
+
+    def run_hook(self, directory, payload):
+        env = os.environ | {
+            "HOME": directory, "USERPROFILE": directory, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1251",
+            "CLAUDE_SUBAGENT_LOG": str(Path(directory) / "runs.jsonl"),
+            "CLAUDE_SUBAGENT_SKIPPED_LOG": str(Path(directory) / "skipped.jsonl"),
+        }
+        result = subprocess.run(
+            [sys.executable, "-B", str(HOOK_PATH)], capture_output=True, env=env,
+            input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+
+    @staticmethod
+    def rows(directory, name):
+        path = Path(directory) / name
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def test_non_ascii_transcript_gives_one_row(self):
+        records = [
+            {"type": "user", "message": {"role": "user", "content": "slice_id: utf8-row\nИсправь, И"}},
+            {"type": "assistant", "message": {"id": "m1", "role": "assistant", "model": "claude-sonnet-5",
+                                              "usage": {"input_tokens": 3, "output_tokens": 4},
+                                              "content": [{"type": "text", "text": "Готово, И"}]}},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            transcript = Path(d) / "агент-И.jsonl"
+            transcript.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+            self.run_hook(d, {"hook_event_name": "SubagentStop", "agent_type": "code-writer-t2", "cwd": "C:/Проекты/И",
+                              "agent_transcript_path": str(transcript),
+                              "last_assistant_message": report("Result", "DONE", ["Changes", "Verification"])})
+            (row,) = self.rows(d, "runs.jsonl")
+        self.assertEqual((row["slice_id"], row["cwd"], row["output_tokens"]), ("utf8-row", "C:/Проекты/И", 4))
+
+    def test_non_ascii_skipped_event_is_logged_as_utf8(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.run_hook(d, {"hook_event_name": "SubagentStop", "agent_type": "", "cwd": "C:/Проекты/И"})
+            (row,) = self.rows(d, "skipped.jsonl")
+        self.assertEqual(row["cwd"], "C:/Проекты/И")
+
+
+class Utf8ReaderTests(unittest.TestCase):
+    """Читатели логов при кодовой странице cp1251 (стрелки «→» в ней нет); вывод — UTF-8."""
+
+    def run_tool(self, tool: str, directory: str, rows: list[dict], *extra: str) -> str:
+        log = Path(directory) / "runs.jsonl"
+        log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        env = os.environ | {"PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1251"}
+        if tool != "backfill-verdicts.py":  # он берёт хук из HOME
+            env |= {"HOME": directory, "USERPROFILE": directory}
+        result = subprocess.run(
+            [sys.executable, "-B", str(CLAUDE_DIR / "tools" / tool), "--log", str(log), *extra],
+            capture_output=True, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+        return result.stdout.decode("utf-8")
+
+    def test_agent_stats_prints_a_non_ascii_row(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = self.run_tool("agent-stats.py", d, [{"agent_type": "агент-И→", "turns": 1, "stop_reason": "max_tokens"}])
+        self.assertIn("агент-И→", out)
+
+    def test_first_pass_prints_a_non_ascii_slice(self) -> None:
+        base = {"schema": 6, "session_id": "s", "slice_id": "срез-И→"}
+        rows = [base | {"agent_type": "code-writer-t2"}, base | {"agent_type": "code-writer-t2"},
+                base | {"agent_type": "test-runner", "verdict": "PASS"}]
+        with tempfile.TemporaryDirectory() as d:
+            out = self.run_tool("first-pass.py", d, rows)
+        self.assertIn("срез-И→", out)
+
+    def test_backfill_keeps_non_ascii_text(self) -> None:
+        report_text = "### Result\n`DONE`: готово, И\n### Changes\nc\n### Verification\nv"
+        row = {"agent_id": "a1", "agent_type": "code-writer-t2", "verdict": None, "cwd": "C:/Проекты/И"}
+        record = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "name": "SubagentHandback", "input": {"message": report_text}}]}}
+        with tempfile.TemporaryDirectory() as d:
+            sub = Path(d) / "projects" / "p" / "s" / "subagents"
+            sub.mkdir(parents=True)
+            (sub / "agent-a1.jsonl").write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+            out = Path(d) / "out.jsonl"
+            self.run_tool("backfill-verdicts.py", d, [row], "--out", str(out), "--projects-dir", str(Path(d) / "projects"))
+            got = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual((got["cwd"], got["verdict"], got["report_chars"]), ("C:/Проекты/И", "DONE", len(report_text)))
 
 
 if __name__ == "__main__":

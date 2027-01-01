@@ -396,7 +396,7 @@ def log_event(command: str | None, decision: str, reason: str | None) -> None:
     """Каждое решение — allow и deny. Логирование никогда не должно быть причиной отказа."""
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a") as handle:
+        with LOG_PATH.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "command": command,
@@ -426,7 +426,7 @@ def deny(command: str | None, reason: str) -> None:
 
 
 def main() -> None:
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     tool_input = data.get("tool_input") or {}
     command = tool_input.get("command")
     if not isinstance(command, str) or not command.strip():

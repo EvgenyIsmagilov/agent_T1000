@@ -56,7 +56,6 @@ When the delegated task is a bug fix:
 - Do not run database migrations, write queries, or destructive commands unless the task explicitly requires them and they are safe.
 - Do not install, upgrade, or remove dependencies unless the task explicitly asks and it is necessary.
 - Never print or commit secrets, tokens, or credentials.
-- A hook denies whole-file `Read` above 350 lines. Read such a file with `offset`/`limit` on the region the task points at — you have no `Agent` tool, so there is nothing to delegate the read to.
 
 ## Workflow
 

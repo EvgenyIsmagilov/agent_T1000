@@ -65,7 +65,7 @@ def log_event(tool_name: str | None, decision: str, reason: str) -> None:
     try:
         path = own_log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
+        with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "tool_name": tool_name,
@@ -83,7 +83,7 @@ def deny(reason: str) -> None:
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         }
-    }, ensure_ascii=False))
+    }, ensure_ascii=True))
     sys.exit(0)
 
 
@@ -96,7 +96,7 @@ def open_slices(session_id: str) -> dict[str, dict[str, bool]]:
     broken: set[str] = set()  # slices with a timestamp that cannot be compared
     runners: dict[str, list[str]] = {}  # slice_id -> test-runner timestamps
     reviews: list[str] = []
-    with log.open() as f:
+    with log.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if session_id not in line:  # cheap prefilter
                 continue
@@ -204,7 +204,7 @@ def main() -> None:
     if os.environ.get("CLAUDE_EXIT_GATE") == "0":
         return
     try:
-        result = decide(json.load(sys.stdin))
+        result = decide(json.loads(sys.stdin.buffer.read().decode("utf-8")))
     except Exception as e:
         # Log the type only: exception text can quote input bytes, as UnicodeDecodeError does.
         detail = f", errno={e.errno}" if isinstance(e, OSError) else ""

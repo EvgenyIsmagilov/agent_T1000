@@ -54,7 +54,7 @@ def log_event(file_path, decision, old_lines=None, new_lines=None, marker_used=F
     try:
         log_path = home_dir() / ".claude" / "logs" / "curated-write-guard.jsonl"
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a") as handle:
+        with log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "file_path": file_path,
@@ -106,14 +106,14 @@ def create_marker(path):
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.touch()
     expires = datetime.now() + timedelta(seconds=MARKER_TTL)
-    print(f"Разрешение на одну перезапись {resolved} действует до {expires:%H:%M:%S}.")
+    sys.stdout.buffer.write(f"Разрешение на одну перезапись {resolved} действует до {expires:%H:%M:%S}.\n".encode("utf-8"))
 
 
 def main():
     if os.environ.get("CLAUDE_WRITE_GUARD") == "0":
         return
 
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("tool_name") != "Write":
         return
     tool_input = data.get("tool_input") or {}
@@ -126,7 +126,7 @@ def main():
     if not (is_curated(file_path) or is_curated(resolved)):
         return
     try:
-        old_text = Path(resolved).read_text(errors="replace")
+        old_text = Path(resolved).read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return  # создание файла, не потеря
     old_lines = len(old_text.splitlines())

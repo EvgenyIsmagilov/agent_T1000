@@ -37,7 +37,7 @@ Omit `tools` and the agent inherits everything — including `Agent`, so it can 
 - Read-only stance: `Read, Grep, Glob, Bash, Skill`. `Bash` is the hole — it can write, move, and push. The body's prohibitions carry what the allowlist cannot.
 - Writing stance: add `Edit, Write`. Withhold commit/push/deploy in the body, since they all arrive through `Bash`.
 - Keep `Skill` whenever the agent should obey project standards; without it, your `python`/`sql`/`git` skills are out of its reach.
-- No `Agent` tool means no delegating. Anything the parent would hand off, this agent must do itself — including working around a hook (the 350-line whole-file `Read` block needs `offset`/`limit`, not a subagent). Say so in the body.
+- No `Agent` tool means no delegating. Anything the parent would hand off, this agent must do itself, including the reading of large files. Say so in the body.
 - `disallowedTools` is applied _before_ `tools`; a tool named in both is removed.
 
 ## The budget triad

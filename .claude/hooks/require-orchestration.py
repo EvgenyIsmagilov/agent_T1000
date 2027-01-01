@@ -4,8 +4,9 @@
 CLAUDE.md requires loading the `task-orchestration` skill before delegating to
 subagents, but nothing enforced it — a prompt-level rule holds only while the
 model happens to remember it. This blocks delegation until the skill is actually
-loaded in the session — as a `Skill` tool call or as a user slash command — so
-the first denial costs one turn and every later call passes untouched.
+loaded in the session — as a `Skill` tool call, a user slash command, or an
+`invoked_skills` attachment written after a context compaction — so the first
+denial costs one turn and every later call passes untouched.
 
 Read-only lookup agents are exempt: a search or a documentation question needs
 a well-posed question, not the orchestration doctrine.
@@ -41,12 +42,16 @@ COMMAND_NAME_RE = re.compile(
 # delegates to it alone — loading the whole orchestration doctrine for one
 # review is pure context cost. Inside the loop the skill is loaded anyway.
 # MAGI agents are read-only debate teammates invoked only via the /magi skill (2026-10-03).
+# bulk-reader only reads files that check-file-size refuses to the main agent: a lookup like Explore.
+# web-fetch only fetches one web page for the caller: a lookup like web-researcher (2026-12-31).
 EXEMPT_AGENTS = {
     "Explore",
     "web-researcher",
     "docs-researcher",
     "reviewer",
     "claude-code-guide",
+    "bulk-reader",
+    "web-fetch",
     "statusline-setup",
     "magi-melchior",
     "magi-balthasar",
@@ -57,7 +62,7 @@ EXEMPT_AGENTS = {
 def log_event(agent_type, decision, reason):
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a") as f:
+        with LOG_PATH.open("a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "agent_type": agent_type,
@@ -111,31 +116,55 @@ SLICE_GATE_AGENTS = {"code-writer-t1", "code-writer-t2", "code-writer-t3", "test
 CHECKLIST_GATE_AGENTS = {"code-writer-t2", "code-writer-t3"}
 
 
-def skill_loaded(path):
-    """True when this session already loaded the skill, by either real path.
+def attachment_loads_skill(rec):
+    """True when an `invoked_skills` attachment lists the skill.
 
-    Two forms count, and nothing else:
+    A malformed part does not count. An exception here would fail open in
+    main(), so each level is checked before it is used.
+    """
+    attachment = rec.get("attachment")
+    if rec.get("type") != "attachment" or not isinstance(attachment, dict):
+        return False
+    skills = attachment.get("skills")
+    if attachment.get("type") != "invoked_skills" or not isinstance(skills, list):
+        return False
+    return any(
+        isinstance(skill, dict)
+        and isinstance(skill.get("name"), str)
+        and skill["name"].split(":")[-1] == SKILL_NAME
+        for skill in skills
+    )
+
+
+def skill_loaded(path):
+    """True when this session already loaded the skill, by any real path.
+
+    Three forms count, and nothing else:
 
     * a `Skill` tool_use block whose `input.skill` names it — a plugin-qualified
       name (`plugin:task-orchestration`) is the same skill;
     * a `user` record whose string content carries the `<command-name>` marker,
-      which is all a slash-command invocation leaves behind.
+      which is all a slash-command invocation leaves behind;
+    * an `attachment` record of type `invoked_skills`, which Claude Code writes
+      after a context compaction with the skills the session loaded.
 
-    Both are matched structurally rather than by the bare name: the words
+    All three are matched structurally rather than by the bare name: the words
     "task-orchestration" appear in plenty of ordinary prose, and a mention is
     not a load. The marker counts only on a `user` record, so an assistant
     writing that same marker into an explanation cannot open the gate.
     """
-    with Path(path).open() as f:
+    with Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             # Cheap prefilter: transcripts run to megabytes and almost no line
-            # carries either form.
+            # carries any of these forms.
             if '"Skill"' not in line and SKILL_NAME not in line:
                 continue
             try:
                 rec = json.loads(line)
             except ValueError:
                 continue
+            if attachment_loads_skill(rec):
+                return True
             message = rec.get("message")
             content = message.get("content") if isinstance(message, dict) else None
 
@@ -215,7 +244,7 @@ def enforce_slice_gate(agent_type, tool_input):
 
 
 def main():
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("tool_name") != "Agent":
         allow()
         return

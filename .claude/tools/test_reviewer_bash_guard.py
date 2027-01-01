@@ -59,11 +59,6 @@ class EvaluateTableTests(unittest.TestCase):
         ("echo x 2>&1", {}),
         ("grep 'x;y' file", {}),
         ("ls\npwd", {}),
-        # путь уже развёрнут (не содержит буквального $TMPDIR) и лежит в поддереве TMPDIR
-        (
-            "echo x > /private/tmp/claude-501/x/y/scratchpad/review-a.md",
-            {"TMPDIR": "/tmp/claude-501"},
-        ),
     ]
 
     DENY = [
@@ -170,6 +165,7 @@ class EvaluateTableTests(unittest.TestCase):
         self.tmp = tempfile.NamedTemporaryFile(
             prefix="reviewer-bash-guard-", suffix=".jsonl", delete=False
         )
+        self.tmp.close()
         self.hook.LOG_PATH = Path(self.tmp.name)
         self.addCleanup(lambda: Path(self.tmp.name).unlink(missing_ok=True))
 
@@ -179,6 +175,17 @@ class EvaluateTableTests(unittest.TestCase):
                 with patch.dict("os.environ", env):
                     ok, reason = self.hook.evaluate(command)
                 self.assertTrue(ok, f"expected allow, got deny: {reason}")
+
+    def test_private_tmp_alias_matches_filesystem(self):
+        base = Path("/tmp/claude-501").resolve()
+        alias = Path("/private/tmp/claude-501").resolve()
+        with patch.dict("os.environ", {"TMPDIR": str(base)}):
+            allowed, reason = self.hook.evaluate(
+                "echo x > /private/tmp/claude-501/x/y/scratchpad/review-a.md"
+            )
+        self.assertEqual(allowed, alias == base)
+        if alias != base:
+            self.assertTrue(reason)
 
     def test_denied_commands(self):
         for command, env in self.DENY:
@@ -197,13 +204,14 @@ class MainFunctionTests(unittest.TestCase):
         self.tmp = tempfile.NamedTemporaryFile(
             prefix="reviewer-bash-guard-", suffix=".jsonl", delete=False
         )
+        self.tmp.close()
         self.hook.LOG_PATH = Path(self.tmp.name)
         self.addCleanup(lambda: Path(self.tmp.name).unlink(missing_ok=True))
 
     def run_main(self, payload: dict) -> tuple[str, str]:
         old_stdin, old_stdout = sys.stdin, sys.stdout
         try:
-            sys.stdin = io.StringIO(json.dumps(payload))
+            sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode("utf-8")), encoding="utf-8")
             sys.stdout = io.StringIO()
             with self.assertRaises(SystemExit):
                 self.hook.main()
@@ -233,14 +241,14 @@ class EndToEndSubprocessTests(unittest.TestCase):
     при некорректном JSON на входе хука."""
 
     def write_patched_copy(self, tmp_dir: Path, log_path: Path) -> Path:
-        source = HOOK_PATH.read_text()
+        source = HOOK_PATH.read_text(encoding="utf-8")
         patched = source.replace(
             'LOG_PATH = Path.home() / ".claude" / "logs" / "reviewer-bash-guard.jsonl"',
             f"LOG_PATH = Path({str(log_path)!r})",
         )
         self.assertNotEqual(patched, source, "LOG_PATH assignment not found to patch")
         copy_path = tmp_dir / "reviewer-bash-guard.py"
-        copy_path.write_text(patched)
+        copy_path.write_text(patched, encoding="utf-8")
         return copy_path
 
     def run_subprocess(self, stdin_text: str) -> subprocess.CompletedProcess:
@@ -287,7 +295,7 @@ class EndToEndSubprocessTests(unittest.TestCase):
                 capture_output=True,
                 env={**os.environ, "PYTHONIOENCODING": "utf-8:strict"},
             )
-            log_text = log_path.read_text()
+            log_text = log_path.read_text(encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"SECRET-MARKER-xyz", result.stdout)
         self.assertNotIn("SECRET-MARKER-xyz", log_text)
@@ -297,6 +305,21 @@ class EndToEndSubprocessTests(unittest.TestCase):
             decision["permissionDecisionReason"],
             "хук не смог разобрать вход — отказ по умолчанию: UnicodeDecodeError",
         )
+
+
+class Utf8Tests(unittest.TestCase):
+    def test_non_ascii_command_gets_the_decision(self):
+        with tempfile.TemporaryDirectory() as home:
+            payload = {"tool_name": "Bash", "tool_input": {"command": "rg 'И' src"}}
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_")}
+            env.update(HOME=home, USERPROFILE=home, PYTHONUTF8="0", PYTHONIOENCODING="cp1251")
+            result = subprocess.run(
+                [sys.executable, "-B", str(HOOK_PATH)], capture_output=True, env=env,
+                input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout.decode("utf-8"))["hookSpecificOutput"]
+        self.assertEqual(output["permissionDecision"], "allow", output.get("permissionDecisionReason"))
 
 
 if __name__ == "__main__":

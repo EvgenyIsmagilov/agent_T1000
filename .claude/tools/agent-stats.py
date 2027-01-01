@@ -16,6 +16,7 @@ Read-only, stdlib only. Usage:
 import argparse
 import json
 import statistics
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def read_jsonl(path):
     if not path.is_file():
         return []
     out = []
-    for line in path.read_text(errors="replace").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -58,7 +59,7 @@ def agent_caps():
     caps = {}
     for path in sorted(AGENTS_DIR.glob("*.md")):
         name = cap = None
-        for line in path.read_text(errors="replace").splitlines()[1:40]:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[1:40]:
             if line.strip() == "---":
                 break
             if line.startswith("name:"):
@@ -362,4 +363,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     main()

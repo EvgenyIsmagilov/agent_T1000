@@ -49,7 +49,7 @@ class ExitGateTests(unittest.TestCase):
     def run_raw(self, stdin_text, env=None):
         out = io.StringIO()
         with mock.patch.dict(os.environ, {**self.env, **(env or {})}), \
-                mock.patch.object(sys, "stdin", io.StringIO(stdin_text)), \
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin_text.encode("utf-8")), encoding="utf-8")), \
                 mock.patch.object(sys, "stdout", out):
             try:
                 self.hook.main()
@@ -168,7 +168,7 @@ class ExitGateTests(unittest.TestCase):
     # 10
     def test_malformed_stdin_fails_open(self):
         self.assertEqual(self.run_raw("{not json"), "")
-        lines = self.own.read_text().splitlines()
+        lines = self.own.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), 1)
         self.assertEqual(json.loads(lines[0])["decision"], "allow-on-error")
 
@@ -176,7 +176,7 @@ class ExitGateTests(unittest.TestCase):
         stdin = io.TextIOWrapper(io.BytesIO(b"\xff " + SECRET_MARKER.encode()), encoding="utf-8")
         with mock.patch.dict(os.environ, self.env), mock.patch.object(sys, "stdin", stdin):
             self.hook.main()
-        logged = self.own.read_text()
+        logged = self.own.read_text(encoding="utf-8")
         self.assertNotIn(SECRET_MARKER, logged)
         entry = json.loads(logged)
         self.assertEqual((entry["decision"], entry["reason"]), ("allow-on-error", "UnicodeDecodeError"))
@@ -189,10 +189,10 @@ class ExitGateTests(unittest.TestCase):
             [sys.executable, str(tmp_dir / "orchestration-exit-gate.py")],
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            env={**os.environ, "HOME": self.dir.name, "CLAUDE_EXIT_GATE_LOG": str(self.own)},
+            env={**os.environ, "HOME": self.dir.name, "USERPROFILE": self.dir.name, "CLAUDE_EXIT_GATE_LOG": str(self.own)},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        logged = self.own.read_text()
+        logged = self.own.read_text(encoding="utf-8")
         self.assertNotIn(SECRET_MARKER, logged)
         entry = json.loads(logged)
         self.assertEqual((entry["decision"], entry["reason"]), ("allow-on-error", "UnicodeDecodeError"))
@@ -200,7 +200,7 @@ class ExitGateTests(unittest.TestCase):
     def test_deny_is_logged(self):
         self.write_rows(row("code-writer-t2", "a", "2026-01-01T00:00:01"))
         self.bash("git push")
-        entry = json.loads(self.own.read_text().splitlines()[0])
+        entry = json.loads(self.own.read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual((entry["decision"], entry["tool_name"]), ("deny", "Bash"))
 
     # 11
@@ -213,6 +213,30 @@ class ExitGateTests(unittest.TestCase):
         self.runs.write_text("garbage " + SID + "\n" + json.dumps(
             row("code-writer-t2", "a", "2026-01-01T00:00:01")) + "\n")
         self.assertIsNotNone(self.bash("git commit -m x"))
+
+
+class Utf8Tests(unittest.TestCase):
+    def test_non_ascii_run_log_denies_with_utf8_json(self):
+        with tempfile.TemporaryDirectory() as home:
+            logs = Path(home) / ".claude" / "logs"
+            logs.mkdir(parents=True)
+            entry = row("code-writer-t2", "срез-И", "2026-01-01T00:00:00+00:00") | {"cwd": "C:/Проекты/И"}
+            (logs / "subagent-runs.jsonl").write_text(json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8")
+            payload = {"session_id": SID, "tool_name": "mcp__ccd_turn__wrap_up",
+                       "tool_input": {"recap": "Готово, И"}}
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_")}
+            env.update(HOME=home, USERPROFILE=home, PYTHONUTF8="0", PYTHONIOENCODING="cp1251")
+            result = subprocess.run(
+                [sys.executable, "-B", str(HOOK_PATH)], capture_output=True, env=env,
+                input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            logged = (logs / "orchestration-exit-gate.jsonl")
+            self.assertTrue(result.stdout, logged.read_bytes() if logged.exists() else b"no output")
+            output = json.loads(result.stdout.decode("utf-8"))["hookSpecificOutput"]
+            self.assertEqual(output["permissionDecision"], "deny")
+            self.assertIn("срез-И", output["permissionDecisionReason"])
+            self.assertIn("срез-И", json.loads(logged.read_text(encoding="utf-8"))["reason"])
 
 
 if __name__ == "__main__":

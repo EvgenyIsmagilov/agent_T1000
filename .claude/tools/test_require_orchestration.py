@@ -36,21 +36,22 @@ class SliceGateTests(unittest.TestCase):
     def setUp(self):
         self.hook = load_hook()
         self.tmp = tempfile.NamedTemporaryFile(prefix="orchestration-gate-", suffix=".jsonl", delete=False)
+        self.tmp.close()
         self.hook.LOG_PATH = Path(self.tmp.name)
         self.addCleanup(lambda: Path(self.tmp.name).unlink(missing_ok=True))
 
-    def run_hook(self, tool_input, env=None):
+    def run_hook(self, tool_input, env=None, transcript="/nonexistent/no-such-transcript.jsonl"):
         payload = {
             "tool_name": "Agent",
             "tool_input": tool_input,
-            "transcript_path": "/nonexistent/no-such-transcript.jsonl",
+            "transcript_path": transcript,
         }
         old_stdin, old_stdout = sys.stdin, sys.stdout
         old_environ = dict(__import__("os").environ)
         try:
             if env:
                 __import__("os").environ.update(env)
-            sys.stdin = io.StringIO(json.dumps(payload))
+            sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode("utf-8")), encoding="utf-8")
             sys.stdout = io.StringIO()
             with self.assertRaises(SystemExit):
                 self.hook.main()
@@ -95,6 +96,20 @@ class SliceGateTests(unittest.TestCase):
         decision, _ = self.run_hook({"subagent_type": "Explore", "prompt": "find this"})
         self.assertEqual(decision, "allow")
 
+    def test_allow_bulk_reader_without_the_skill(self):
+        # Транскрипт должен существовать: без него гейт доктрины пропускает любого агента
+        decision, _ = self.run_hook(
+            {"subagent_type": "bulk-reader", "prompt": "read this"}, transcript=self.tmp.name
+        )
+        self.assertEqual(decision, "allow")
+
+    def test_allow_web_fetch_without_the_skill(self):
+        # An existing transcript: without it every agent passes, and the test proves nothing.
+        decision, _ = self.run_hook(
+            {"subagent_type": "web-fetch", "prompt": "fetch this page"}, transcript=self.tmp.name
+        )
+        self.assertEqual(decision, "allow")
+
     def test_bypass_env_var_allows_without_slice_id(self):
         decision, _ = self.run_hook(
             {"subagent_type": "test-runner", "prompt": "do stuff"},
@@ -126,7 +141,7 @@ class SliceGateTests(unittest.TestCase):
         self.assertIn("deny-checklist", self.tmp_log())
 
     def tmp_log(self):
-        return Path(self.tmp.name).read_text()
+        return Path(self.tmp.name).read_text(encoding="utf-8")
 
     def test_checklist_allows_valid_forms_of_all_fields(self):
         for block in (
@@ -227,7 +242,7 @@ class MissingBriefFieldsModuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)
             log_path = tmp_path / "orchestration-gate.jsonl"
-            source = HOOK_PATH.read_text()
+            source = HOOK_PATH.read_text(encoding="utf-8")
             # Point the copy's log at the temp dir so this test never writes
             # to ~/.claude/logs; brief_fields.py is deliberately not copied.
             patched = source.replace(
@@ -236,7 +251,7 @@ class MissingBriefFieldsModuleTests(unittest.TestCase):
             )
             self.assertNotEqual(patched, source, "LOG_PATH assignment not found to patch")
             copy_path = tmp_path / "require-orchestration.py"
-            copy_path.write_text(patched)
+            copy_path.write_text(patched, encoding="utf-8")
 
             payload = {
                 "tool_name": "Agent",
@@ -253,7 +268,7 @@ class MissingBriefFieldsModuleTests(unittest.TestCase):
             decision = json.loads(result.stdout)["hookSpecificOutput"]
             self.assertEqual(decision["permissionDecision"], "allow")
 
-            entries = [json.loads(line) for line in log_path.read_text().splitlines()]
+            entries = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
             self.assertTrue(
                 any(entry["decision"] == "allow-on-error" for entry in entries),
                 entries,
@@ -269,9 +284,9 @@ class FailOpenLogTests(unittest.TestCase):
                 [sys.executable, str(HOOK_PATH)],
                 input=b"\xff " + SECRET_MARKER.encode(),
                 capture_output=True,
-                env={**os.environ, "HOME": home, "PYTHONIOENCODING": "utf-8:strict"},
+                env={**os.environ, "HOME": home, "USERPROFILE": home, "PYTHONIOENCODING": "utf-8:strict"},
             )
-            log = (Path(home) / ".claude" / "logs" / "orchestration-gate.jsonl").read_text()
+            log = (Path(home) / ".claude" / "logs" / "orchestration-gate.jsonl").read_text(encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
         self.assertNotIn(SECRET_MARKER, log)
@@ -287,13 +302,115 @@ class FailOpenLogTests(unittest.TestCase):
                 [sys.executable, str(hooks / "require-orchestration.py")],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                env={**os.environ, "HOME": home},
+                env={**os.environ, "HOME": home, "USERPROFILE": home},
             )
-            log = (Path(home) / ".claude" / "logs" / "orchestration-gate.jsonl").read_text()
+            log = (Path(home) / ".claude" / "logs" / "orchestration-gate.jsonl").read_text(encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
         self.assertNotIn(SECRET_MARKER, log)
         self.assertEqual(json.loads(log)["reason"], "UnicodeDecodeError")
+
+
+class Utf8Tests(unittest.TestCase):
+    """Хук процессом, как его зовёт Claude Code: сырой UTF-8 на stdin при кодовой странице cp1251."""
+
+    def decide(self, loaded: bool) -> tuple[str, str]:
+        with tempfile.TemporaryDirectory() as home:
+            transcript = Path(home) / "сессия-И.jsonl"
+            content = [{"type": "text", "text": "Исправь хуки"}]
+            if loaded:
+                content.append({"type": "tool_use", "name": "Skill", "input": {"skill": "task-orchestration", "args": "И"}})
+            record = {"type": "assistant", "message": {"content": content}}
+            transcript.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+            payload = {"tool_name": "Agent", "transcript_path": str(transcript),
+                       "tool_input": {"subagent_type": "planner", "prompt": "Изучи код"}}
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_")}
+            env.update(HOME=home, USERPROFILE=home, PYTHONUTF8="0", PYTHONIOENCODING="cp1251")
+            result = subprocess.run(
+                [sys.executable, "-B", str(HOOK_PATH)], capture_output=True, env=env,
+                input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = Path(home) / ".claude" / "logs" / "orchestration-gate.jsonl"
+            logged = log.read_text(encoding="utf-8") if log.exists() else ""
+            self.assertNotIn("allow-on-error", logged)
+            output = json.loads(result.stdout.decode("utf-8"))["hookSpecificOutput"]
+            return output["permissionDecision"], logged
+
+    def test_non_ascii_transcript_without_skill_is_denied(self):
+        decision, logged = self.decide(loaded=False)
+        self.assertEqual(decision, "deny")
+        self.assertEqual(json.loads(logged)["decision"], "deny")
+
+    def test_non_ascii_transcript_with_skill_is_allowed(self):
+        decision, logged = self.decide(loaded=True)
+        self.assertEqual((decision, logged), ("allow", ""))
+
+
+MALFORMED_ATTACHMENTS = [
+    {"type": "attachment", "attachment": "task-orchestration"},
+    {"type": "attachment", "attachment": ["task-orchestration"]},
+    {"type": "attachment", "attachment": None, "content": "task-orchestration"},
+    {"type": "attachment", "attachment": {"type": "invoked_skills", "skills": "task-orchestration"}},
+    {"type": "attachment", "attachment": {"type": "invoked_skills", "skills": {"name": "task-orchestration"}}},
+    {"type": "attachment", "attachment": {"type": "invoked_skills", "skills": 7, "content": "task-orchestration"}},
+    {"type": "attachment", "attachment": {"type": "invoked_skills", "skills": None, "content": "task-orchestration"}},
+    {"type": "attachment", "attachment": {"type": "invoked_skills", "skills": [
+        "task-orchestration", None, {"name": None}, {"name": 7}, {"name": ["task-orchestration"]}]}},
+]
+
+
+def skill_entry(name: str, content: str = "# body") -> dict:
+    return {"name": name, "path": f"userSettings:{name}", "content": content}
+
+
+def invoked_skills_record(*skills: dict) -> dict:
+    return {"type": "attachment", "attachment": {"type": "invoked_skills", "skills": list(skills)}}
+
+
+class InvokedSkillsTests(unittest.TestCase):
+    """Only a skill listed in an `invoked_skills` attachment counts as loaded; a mention does not.
+
+    The hook runs as a process, as Claude Code runs it, so a raised exception
+    shows up as allow-on-error in the log.
+    """
+
+    def decide(self, records: list[dict]) -> str:
+        with tempfile.TemporaryDirectory() as home:
+            transcript = Path(home) / "transcript.jsonl"
+            transcript.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+            payload = {"tool_name": "Agent", "transcript_path": str(transcript),
+                       "tool_input": {"subagent_type": "general-purpose", "prompt": "do stuff"}}
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_")}
+            env.update(HOME=home, USERPROFILE=home)
+            result = subprocess.run(
+                [sys.executable, "-B", str(HOOK_PATH)], capture_output=True, env=env,
+                input=json.dumps(payload).encode("utf-8"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = Path(home) / ".claude" / "logs" / "orchestration-gate.jsonl"
+            self.assertFalse(log.exists() and "allow-on-error" in log.read_text(encoding="utf-8"))
+            return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"]
+
+    def test_listed_skill_loads_it_bare_or_plugin_qualified(self):
+        for name in ("task-orchestration", "plugin:task-orchestration"):
+            self.assertEqual(self.decide([invoked_skills_record(skill_entry(name))]), "allow", name)
+
+    def test_mention_and_other_attachment_types_do_not_load_it(self):
+        mention = invoked_skills_record(skill_entry("docs-style", "Hand off to task-orchestration first."))
+        user_text = {"type": "user", "message": {"content": [
+            {"type": "text", "text": json.dumps(invoked_skills_record(skill_entry("task-orchestration")))}]}}
+        other_type = {"type": "attachment", "attachment": {
+            "type": "other_type", "skills": [skill_entry("task-orchestration")]}}
+        for record in (mention, user_text, other_type):
+            self.assertEqual(self.decide([record]), "deny", record)
+
+    def test_malformed_attachments_are_skipped_without_failing_open(self):
+        self.assertEqual(self.decide(MALFORMED_ATTACHMENTS), "deny")
+
+    def test_valid_load_after_malformed_attachments_still_counts(self):
+        valid = invoked_skills_record(skill_entry("task-orchestration"))
+        self.assertEqual(self.decide([*MALFORMED_ATTACHMENTS, valid]), "allow")
 
 
 if __name__ == "__main__":

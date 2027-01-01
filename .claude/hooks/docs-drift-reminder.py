@@ -40,7 +40,7 @@ def already_reminded(session_id, path: Path) -> bool:
     if not SEEN_LOG.is_file():
         return False
     key = (session_id, str(path))
-    with SEEN_LOG.open() as f:
+    with SEEN_LOG.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 rec = json.loads(line)
@@ -53,7 +53,7 @@ def already_reminded(session_id, path: Path) -> bool:
 
 def remember(session_id, path: Path):
     SEEN_LOG.parent.mkdir(parents=True, exist_ok=True)
-    with SEEN_LOG.open("a") as f:
+    with SEEN_LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps({
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "session_id": session_id,
@@ -77,7 +77,7 @@ def remind(path: Path):
 
 
 def main():
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("tool_name") not in ("Edit", "Write"):
         return
     tool_input = data.get("tool_input") or {}

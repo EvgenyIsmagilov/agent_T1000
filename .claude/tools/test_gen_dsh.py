@@ -30,7 +30,7 @@ AGENT_TOOLS = {  # `tools:` line of the fake agent files; the other agents get "
   "web-researcher": "WebSearch, WebFetch, Read",
   "code-writer-t1": "Read, Grep, Glob, Edit, Write, Bash, Skill",
 }
-TRINO_TOOL = "mcp__trino__explain_query"
+MCP_TOOL = "mcp__warehouse__explain_query"
 NO_GUARDS = "No Claude Code frontmatter hooks or permission modes apply in DSH"
 
 # The shipped delegation group lets the orchestrator fork itself; the generator switches that row off.
@@ -133,19 +133,19 @@ DEEPSEEK = """\
 PATCH = HEADER + UI_CHAT + LLM + DEEPSEEK
 
 MCP_TOP_LEVEL = """\
-- id: mcp-trino
+- id: mcp-warehouse
   name: "@deepseek-ai/dsh-mcp-client"
   config:
-    serverName: trino
+    serverName: warehouse
 """
 MCP_INSERTED = """\
 - insert:
-    - id: mcp-trino
+    - id: mcp-warehouse
       name: "@deepseek-ai/dsh-mcp-client"
       config:
-        serverName: trino
+        serverName: warehouse
 """
-MCP_OTHER_SERVER = MCP_TOP_LEVEL.replace("trino", "other")
+MCP_OTHER_SERVER = MCP_TOP_LEVEL.replace("warehouse", "other")
 
 # The fork row as the Web editor saved it: switched on, otherwise as shipped.
 EXISTING_FORK = """\
@@ -277,10 +277,10 @@ PTC_PRESET_WITH_MCP = """\
   config:
     id: ptc
     plugins:
-      - id: mcp-trino
+      - id: mcp-warehouse
         name: "@deepseek-ai/dsh-mcp-client"
         config:
-          serverName: trino
+          serverName: warehouse
 """
 
 # Skills the tool never links from ~/.claude/skills, whatever they contain.
@@ -433,7 +433,8 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-  monkeypatch.setenv("HOME", str(tmp_path))  # the skills dir (and any default path) stays inside tmp_path
+  monkeypatch.setenv("HOME", str(tmp_path))
+  monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows selects the home directory through USERPROFILE.
   return World(tmp_path)
 
 
@@ -715,22 +716,22 @@ def test_rerun_after_an_agent_changed_updates_the_entry_in_place(
 
 @pytest.mark.parametrize("patch", [PATCH, PATCH + PTC_PRESET_WITH_MCP, PATCH + EXISTING_PRESET.replace(
   "      - id: my-extra\n",
-  '      - id: mcp-trino\n        name: "@deepseek-ai/dsh-mcp-client"\n'
-  "        config:\n          serverName: trino\n      - id: my-extra\n",
+  '      - id: mcp-warehouse\n        name: "@deepseek-ai/dsh-mcp-client"\n'
+  "        config:\n          serverName: warehouse\n      - id: my-extra\n",
 )])
 def test_mcp_tools_are_always_omitted_from_role_presets(
   world: World, capsys: pytest.CaptureFixture[str], patch: str
 ) -> None:
-  world.set_tools("reviewer", f"Read, Bash, {TRINO_TOOL}")
+  world.set_tools("reviewer", f"Read, Bash, {MCP_TOOL}")
   world.patch.write_text(patch, encoding="utf-8")
 
   assert world.run("--write") == 0
 
   out = capsys.readouterr().out
   assert role_tools(world, "reviewer") == {"read", "bash"}
-  assert f"reviewer: omitted {TRINO_TOOL}" in warnings_of(out)
+  assert f"reviewer: omitted {MCP_TOOL}" in warnings_of(out)
   assert "MCP tools are not included in generated role presets" in warnings_of(out)
-  assert TRINO_TOOL in role_persona(world, "reviewer")
+  assert MCP_TOOL in role_persona(world, "reviewer")
   assert "Not available to you here" in role_persona(world, "reviewer")
   assert "Not available" not in role_persona(world, "planner")
   for preset in role_presets(world.patch.read_text(encoding="utf-8")).values():
@@ -767,7 +768,7 @@ def test_disabled_global_mcp_is_kept_and_does_not_grant_tools(world: World, clie
 def test_role_left_without_any_tool_is_an_error(
   world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
-  world.set_tools("reviewer", TRINO_TOOL)
+  world.set_tools("reviewer", MCP_TOOL)
   before = world.patch.read_bytes()
 
   assert world.run("--write") == 1
@@ -1634,7 +1635,7 @@ def test_effective_global_mcp_id_only_reenable_is_refused(
 ) -> None:
   base = MCP_INSERTED + '      disabled: true\n'
   world.set_catalog(CATALOG, base_extra=base)
-  world.patch.write_text(PATCH + '- id: mcp-trino\n  disabled: false\n', encoding="utf-8")
+  world.patch.write_text(PATCH + '- id: mcp-warehouse\n  disabled: false\n', encoding="utf-8")
   before = world.patch.read_bytes()
 
   assert world.run("--write") == 1
@@ -1928,3 +1929,35 @@ def test_backup_dir_defaults_to_the_harness_backups_dir(world: World, monkeypatc
 
   assert seen == [Path("~/.harness-backups").expanduser()]
   assert not seen[0].exists()
+
+
+def test_connected_tool_filter_has_no_server_dependency() -> None:
+  role = gen_dsh.RoleLine("reviewer", "test", "test-model", None, None, ["read", "bash", MCP_TOOL], "Test role.")
+  roles, warnings = gen_dsh.omit_mcp([role])
+  assert roles[0].tools == ["read", "bash"]
+  assert roles[0].omitted == (MCP_TOOL,)
+  assert MCP_TOOL in warnings[0]
+  preset = gen_dsh.role_preset_entry(roles[0], "synthetic-skills")
+  plugins = preset["insert"][0]["config"]["plugins"]
+  assert all(row["name"] != "@deepseek-ai/dsh-mcp-client" for row in plugins)
+
+
+@pytest.mark.parametrize("client_rows", [MCP_TOP_LEVEL, MCP_INSERTED, MCP_OTHER_SERVER])
+def test_generic_mcp_fixtures_are_refused_in_global_scope(client_rows: str) -> None:
+  data = gen_dsh.load(client_rows, "synthetic MCP fixture")
+  entries = gen_dsh.effective_global_entries(data)
+  with pytest.raises(gen_dsh.GeneratorError, match="global MCP tools would be inherited"):
+    gen_dsh.reject_global_tools(entries)
+
+
+@pytest.mark.parametrize("client_rows", [MCP_TOP_LEVEL, MCP_INSERTED])
+def test_disabled_generic_mcp_fixture_grants_no_global_tools(client_rows: str) -> None:
+  indent = "      " if client_rows == MCP_INSERTED else "  "
+  data = gen_dsh.load(client_rows + indent + "disabled: true\n", "synthetic disabled MCP fixture")
+  gen_dsh.reject_global_tools(gen_dsh.effective_global_entries(data))
+
+
+def test_connected_tool_only_role_is_refused() -> None:
+  role = gen_dsh.RoleLine("reviewer", "test", "test-model", None, None, [MCP_TOOL], "Test role.")
+  with pytest.raises(gen_dsh.GeneratorError, match="no tools left after omitting MCP tools"):
+    gen_dsh.omit_mcp([role])

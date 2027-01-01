@@ -35,7 +35,7 @@ The checks below cover every security diff. When the surface map hits one of the
 | Multi-tenant or ACL'd stores, derived copies (cache, search, analytics), object links, export, backup, migration, deletion, retention | `references/data-isolation-and-lifecycle.md` |
 | C/C++ or C# `unsafe` code, P/Invoke and other FFI, Godot engine modules and GDExtension, native parsers and decoders of untrusted bytes (save files, assets, network packets), shared-state threads, plugin or library loading | `references/memory-safety-and-binary.md` |
 | Webhooks, queues, brokers, pub/sub, gRPC, Protobuf, custom network protocols, Godot multiplayer RPC (`@rpc`), message replay, ordering, or idempotency | `references/protocols-rpc-and-messaging.md` |
-| Untrusted work that consumes shared CPU, memory, disk, connections, workers, queues, quotas, or paid spend (heavy Trino queries included) | `references/resource-exhaustion-and-availability.md` |
+| Untrusted work that consumes shared CPU, memory, disk, connections, workers, queues, quotas, or paid spend (heavy SQL queries included) | `references/resource-exhaustion-and-availability.md` |
 
 The references come from a whole-codebase audit workflow; use their attack classes and validation rules, not their process.
 
@@ -49,7 +49,7 @@ The references come from a whole-codebase audit workflow; use their attack class
 - Alternate paths: no second route to the same state change checks a weaker permission; a request-body field cannot override what the permission check restricted; batch, bulk, import, and export paths check every item, not just the first or the container.
 
 ### Injection
-- SQL, including Trino: values go through bind parameters or a safe query builder; identifiers (table, column, schema) built from input are checked against an allowlist. f-strings, `%`, `.format`, or Jinja rendering of untrusted values into SQL is a finding. Airflow templating that inlines `params`/`dag_run.conf` into SQL counts as untrusted input.
+- SQL: values go through bind parameters or a safe query builder; identifiers (table, column, schema) built from input are checked against an allowlist. f-strings, `%`, `.format`, or Jinja rendering of untrusted values into SQL is a finding. Airflow templating that inlines `params`/`dag_run.conf` into SQL counts as untrusted input.
 - Shell: no `shell=True` or `os.system` with untrusted parts; arguments passed as a list.
 - Paths: user-controlled paths are normalized and confined to the intended directory (traversal via `..`, absolute paths, symlinks).
 - Deserialization: no `pickle`, `yaml.load` without `SafeLoader`, or `eval`/`exec` on untrusted data.

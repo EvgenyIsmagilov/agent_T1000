@@ -24,13 +24,14 @@ decide which subagent runs:
 | Role | Job | Model / effort |
 |---|---|---|
 | `code-writer-t1/t2/t3` | implement one slice | see Tiers below |
-| `reviewer` | adversarial review of a diff; loads `code-review`, plus `sql-review`/`sql` for SQL and `appsec-review` for security surfaces | fable 5.1 (`claude-fable-5-1`) / xhigh |
+| `reviewer` | adversarial review of a diff; loads `code-review`, plus `sql-review`/`sql` for SQL and `appsec-review` for security surfaces | opus 5.6 (`claude-opus-5-6`) / xhigh |
 | `planner` | read-only sliced plan, risks, acceptance criteria | fable 5.2 / high |
 | `test-runner` | run existing checks, report failures | haiku / low |
 | `bug-investigator` | reproduce + root-cause a defect | sonnet / high |
 | `docs-researcher` | version-sensitive research | sonnet / high |
 | `web-researcher` | quick factual lookup | haiku / low |
 | `finding-verifier` | refute one review finding | sonnet / medium |
+| `bulk-reader` | read named large files, answer one question with line numbers; Claude Code only | haiku / low |
 
 `finding-verifier` checks one claim someone else made, usually a single
 `reviewer` finding you doubt before paying for the fix. It was built for
@@ -118,9 +119,9 @@ Codex already runs `reviewer` with `sandbox_mode = "read-only"`; OpenCode uses
 `permissionMode: default` was dropped in the same change: it forced manual
 prompts even under an auto-mode parent, and the hook is the boundary now.
 Re-review got its own rules in `code-review` (previous findings first, then the
-delta) so a fix round does not pay for a full fable/xhigh review again.
+delta) so a fix round does not pay for a full xhigh review again.
 
-`opus` or `fable` never writes code — it is reserved for the review and planning roles (`reviewer` and `planner` run `fable` 5.2, `magi-*` run `opus`). The user moved `planner` to `fable` on 2026-11-10. That's
+`opus` or `fable` never writes code — it is reserved for the review and planning roles (`planner` runs `fable` 5.2, `reviewer` and `magi-*` run `opus`). The user moved `planner` to `fable` on 2026-11-10. That's
 a deliberate boundary, not an oversight: review benefits from the strongest
 available judgment on someone else's finished work; writing benefits more
 from tiering, because most slices are not hard.
@@ -254,11 +255,16 @@ Two limits are recorded rather than solved:
   external data formats, and briefs that contradict the ticket. DSH runs the
   same hook through `dsh_adapter.py`. Kill switches:
   `CLAUDE_BRIEF_CHECKLIST_GATE=0` and `OPENCODE_BRIEF_CHECKLIST_GATE=0`.
-- `check-file-size.py` (PreToolUse on `Read`): refuses a read that returns
-  more than 350 lines (whole file, or `offset`/`limit` above the threshold).
-  The refusal names chunked `offset`/`limit` reads. For a file inside the
-  session working directory, it also gives an outline of symbols with line
-  numbers. It never returns an `allow` decision.
+- `check-file-size.py` (PreToolUse on `Read`): moves the reading of large
+  files to a cheap model, as the Spotify `shunt` plugin does. In the main
+  context it refuses a `Read` of a whole file over 350 lines and names the
+  `bulk-reader` agent (haiku), which returns only an answer with line numbers.
+  A `Read` with `offset` or `limit` passes, because an edit needs the exact
+  text. Subagents pass, because they cannot delegate. The first version had no
+  replacement reader and refused ranges too: after most refusals, the agent
+  read almost the whole file in chunks. Codex, DSH, and OpenCode on Windows do
+  not have this check since 2026-12-31. The OpenCode plugin for macOS still has
+  the first version.
 - `config-protection.py` (PreToolUse on `Edit`/`Write`): refuses to weaken a
   linter or type-checker config. It is what enforces the completion gate's
   "no validation was disabled or weakened merely to pass", which until now was
@@ -300,6 +306,15 @@ DSH does not run this guard yet. OpenCode runs plugins on Bun, where
 `fs.realpathSync` is native and returns the on-disk case and Unicode form. The
 OpenCode twin uses `lib/posix-realpath.mjs` (a port of CPython `posixpath.realpath`)
 so that its marker key is the same as the Python key.
+
+Codex runs its own copies of six hooks from `~/.codex/hooks`, registered in
+`~/.codex/hooks.json`. Codex sends a file edit as `apply_patch`, with the paths
+inside the patch text. `codex_patch.py` parses that text for
+`config-protection.py` and `docs-drift-reminder.py`. If the parser cannot read a
+patch, the config guard lets it pass and logs `allow-unparsed-patch`. Two gaps
+are known. Codex starts subagents with `spawn_agent`, and
+`require-orchestration.py` and `agent-model-gate.py` check only for `Agent`. No
+hook was observed in a live Codex session yet.
 
 All hooks fail open: a bug in a guardrail must never be the reason a normal
 edit or delegation breaks.
@@ -345,6 +360,15 @@ doctrine for one read-only review was pure context cost. The same weakening
 the `bug-investigator` note above warns about applies — an in-loop review no
 longer proves the skill was loaded — and was accepted because the in-loop
 orchestrator has already loaded it to get that far.
+
+Decided 2026-12-31: `web-fetch` joined `EXEMPT_AGENTS`, because it is a lookup
+like `web-researcher`. `skill_loaded` now also accepts an `invoked_skills`
+attachment, which Claude Code writes after a context compaction. In a replay on
+56 real sessions, 7 sessions had false denials before the change and none had
+them after it. The gate had no effect on this Windows machine before that day:
+the 303 rows in its log from 2026-11-01 to 2026-12-31T20:21Z are all
+`allow-on-error`, because the hook read UTF-8 as cp1251. Do not use those rows
+as evidence that the gate rarely denies.
 
 ## Change discipline
 

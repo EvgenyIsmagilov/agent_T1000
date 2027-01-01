@@ -42,7 +42,7 @@ def last_assistant_text(path: Path, until: datetime | None = None) -> str | None
     Records later than `until` belong to a later run and are ignored.
     """
     text = None
-    with path.open() as f:
+    with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 rec = json.loads(line)
@@ -86,7 +86,7 @@ def main() -> int:
         return 2
 
     hook = load_hook()
-    rows = [json.loads(line) for line in args.log.read_text().splitlines() if line.strip()]
+    rows = [json.loads(line) for line in args.log.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
     transcripts = {
         p.stem[len("agent-"):]: p for p in args.projects_dir.glob("*/*/subagents/agent-*.jsonl")
     }
@@ -133,7 +133,7 @@ def main() -> int:
             row["report_source"] = source
         counts["backfilled"] += 1
 
-    args.out.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+    args.out.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
     for key in ("scanned", "backfilled", "no_transcript", "no_report", "still_no_verdict", "skipped_ambiguous", "skipped_null_id"):
         print(f"{key}: {counts[key]}")
     return 0
