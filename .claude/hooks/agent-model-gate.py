@@ -62,7 +62,7 @@ INTERRUPT_PREFIX = "[Request interrupted by user"
 def log_event(agent_type: str | None, model: str | None, decision: str, reason: str) -> None:
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a") as f:
+        with LOG_PATH.open("a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "agent_type": agent_type,
@@ -81,7 +81,7 @@ def deny(reason: str) -> NoReturn:
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         }
-    }, ensure_ascii=False))
+    }, ensure_ascii=True))
     sys.exit(0)
 
 
@@ -133,7 +133,7 @@ def last_user_text(path: str | Path) -> str | None:
     most one extra question there.
     """
     last_human = None
-    with Path(path).open() as f:
+    with Path(path).open(encoding="utf-8") as f:
         for line in f:
             if '"human"' not in line:
                 continue
@@ -155,7 +155,7 @@ def parent_model(path: str | None) -> str | None:
     if not path or not Path(path).is_file():
         return None
     model = None
-    with Path(path).open() as f:
+    with Path(path).open(encoding="utf-8") as f:
         for line in f:
             if '"assistant"' not in line:
                 continue
@@ -240,7 +240,7 @@ def gate_start_session(data: dict[str, Any]) -> None:
 
 
 def main() -> None:
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     tool = data.get("tool_name")
     if tool not in ("Agent", START_SESSION):
         return

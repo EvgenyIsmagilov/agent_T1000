@@ -105,7 +105,7 @@ def classify(text: str) -> str:
 
 def load_state() -> dict:
     try:
-        state = json.loads(STATE.read_text())
+        state = json.loads(STATE.read_text(encoding="utf-8", errors="replace"))
         return state if isinstance(state, dict) else {}
     except Exception:
         return {}
@@ -114,7 +114,7 @@ def load_state() -> dict:
 def save_state(state: dict) -> None:
     try:
         STATE.parent.mkdir(parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(state, indent=1, sort_keys=True))
+        STATE.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
     except Exception:
         pass
 
@@ -123,7 +123,7 @@ def main() -> None:
     if os.environ.get("CLAUDE_MCP_HEALTH") == "0":
         return
 
-    payload = json.loads(sys.stdin.read() or "{}")
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
     server = server_of(str(payload.get("tool_name") or ""))
     if not server:
         return
@@ -166,7 +166,7 @@ def main() -> None:
     }
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as handle:
+        with LOG.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception:
         pass

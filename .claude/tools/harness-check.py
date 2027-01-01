@@ -1,15 +1,20 @@
 """Consistency check for the three harness configs under ROOT (default: $HOME)."""
-import json, re, sys, tomllib
+import json, os, re, sys, tomllib
 from pathlib import Path
 
 # Абсолютный путь: иначе логический путь .claude/persona.md входит в любой путь с таким хвостом.
 # Не использовать resolve(): тесты передают ROOT через символьные ссылки.
 ROOT = Path(sys.argv[1]).absolute() if len(sys.argv) > 1 else Path.home()
 C, X, O = ROOT / ".claude", ROOT / ".codex", ROOT / ".config/opencode"
+# OpenCode V2 держит агентов в agents/, V1 в agent/.
+OPENCODE_AGENTS = O / "agents" if (O / "agents").is_dir() else O / "agent"
 OLD = ["code-reviewer", "sql-data-reviewer", "sql-reviewer", "worker-t1", "worker-t2", "worker-t3",
        "web-researcher-fast", "docs-researcher-deep", "issue-tracker.md", "setup-matt-pocock"]
-SHARED = ["code-review", "sql", "sql-review", "trino-execution", "debugging", "appsec-review"]
-CLAUDE_ONLY_AGENTS = {"magi-melchior", "magi-balthasar", "magi-casper", "pr-review-local"}  # Claude-only: rely on Agent Teams (magi-*), wrapper for the local PR review script
+SHARED = ["code-review", "sql", "sql-review", "debugging", "appsec-review"]
+# trino-execution есть только в раскладке macOS: сравнивается, когда он есть хотя бы у одного харнесса.
+if any((d / "skills/trino-execution/SKILL.md").exists() for d in (C, X)):
+    SHARED.append("trino-execution")
+CLAUDE_ONLY_AGENTS = {"magi-melchior", "magi-balthasar", "magi-casper", "pr-review-local", "bulk-reader"}  # Claude-only: rely on Agent Teams (magi-*), wrapper for the local PR review script, only Claude Code has the hook that names bulk-reader
 # Разделы code-writer: внутри Claude и внутри OpenCode отдельно они должны совпадать побайтно.
 SHARED_SECTIONS = [
     (["Minimize before writing", "Constraints", "Final output contract", "Noise limits"],
@@ -25,11 +30,11 @@ def skills(d):
 
 agents = {
     "claude": {p.stem for p in (C / "agents").glob("*.md")},
-    "opencode": {p.stem for p in (O / "agent").glob("*.md")},
-    "codex": {tomllib.loads(p.read_text())["name"] for p in (X / "agents").glob("*.toml")},
+    "opencode": {p.stem for p in OPENCODE_AGENTS.glob("*.md")},
+    "codex": {tomllib.loads(p.read_text(encoding="utf-8"))["name"] for p in (X / "agents").glob("*.toml")},
 }
 for p in (X / "agents").glob("*.toml"):
-    if tomllib.loads(p.read_text())["name"] != p.stem:
+    if tomllib.loads(p.read_text(encoding="utf-8"))["name"] != p.stem:
         problems.append(f"codex agent file/name mismatch: {p.name}")
 base = agents["claude"] - CLAUDE_ONLY_AGENTS
 for h, s in agents.items():
@@ -66,7 +71,7 @@ def strip_jsonc_comments(src: str) -> str:
     return "".join(out)
 
 
-jsonc = (O / "opencode.jsonc").read_text()
+jsonc = (O / "opencode.jsonc").read_text(encoding="utf-8")
 # Разбор jsonc один раз; при ошибке разбора allowlist пуст, а проверка instructions пропускается.
 parsed = True
 try:
@@ -90,7 +95,7 @@ if missing_allow:
 
 for s in SHARED:
     a, b = C / "skills" / s / "SKILL.md", X / "skills" / s / "SKILL.md"
-    if not a.exists() or not b.exists() or a.read_text() != b.read_text():
+    if not a.exists() or not b.exists() or a.read_text(encoding="utf-8") != b.read_text(encoding="utf-8"):
         problems.append(f"shared skill not identical in claude/codex: {s}")
 
 # Skills that exist in Codex/OpenCode must exist in Claude (plugin exception noted).
@@ -105,7 +110,7 @@ scopes = {
     "claude": ([C / "agents", C / "skills/task-orchestration", C / "skills/code-tier-assessment", C / "docs", C / "CLAUDE.md"]
                + [C / "skills" / s for s in SHARED], agents["claude"] | claude_sk),
     "codex": ([X / "agents", X / "skills", X / "AGENTS.md"], agents["codex"] | codex_sk),
-    "opencode": ([O / "agent", O / "skills"], agents["opencode"] | opencode_sk),
+    "opencode": ([OPENCODE_AGENTS, O / "skills"], agents["opencode"] | opencode_sk),
 }
 tok = re.compile(r"`([A-Za-z][A-Za-z0-9._-]+)`")
 for h, (paths, have) in scopes.items():
@@ -113,7 +118,7 @@ for h, (paths, have) in scopes.items():
     for p in paths:
         files += [p] if p.is_file() else [f for f in p.rglob("*") if f.suffix in (".md", ".toml") and f.is_file()]
     for f in files:
-        text = f.read_text(errors="replace")
+        text = f.read_text(encoding="utf-8", errors="replace")
         for o in OLD:
             if re.search(r"(?<![\w-])" + re.escape(o) + r"(?![\w-])", text):
                 problems.append(f"{h}: old name `{o}` in {f.relative_to(ROOT)}")
@@ -123,13 +128,14 @@ for h, (paths, have) in scopes.items():
 
 # Персона: jsonc хранит логический путь. Настоящий путь (resolve()) тоже годится, тестовый ROOT состоит из ссылок.
 # Запись из списка instructions должна совпасть целиком: подстрока приняла бы persona.md.bak и /backup/<путь>.
+# Оба пути сравниваются с "/": так пишет OpenCode, а str(Path) на Windows содержит "\".
 persona = C / "persona.md"
-accepted = (str(persona), str(persona.resolve()))
+accepted = (persona.as_posix(), persona.resolve().as_posix())
 if parsed:
     instructions = config.get("instructions") if isinstance(config, dict) else None
     if not isinstance(instructions, list):
         problems.append("opencode.jsonc has no instructions list")
-    elif not any(entry in accepted for entry in instructions):
+    elif not any(isinstance(entry, str) and entry.replace(os.sep, "/") in accepted for entry in instructions):
         problems.append("opencode instructions do not include persona.md")
 
 # Структура общих субагентов: отчёт одинаков в трёх харнессах, разделы ## совпадают в Claude и OpenCode.
@@ -172,9 +178,9 @@ def section_problems(harness: str, texts: dict[str, str], section: str, group: l
 
 
 bodies = {
-    "claude": {p.stem: p.read_text() for p in (C / "agents").glob("*.md")},
-    "opencode": {p.stem: p.read_text() for p in (O / "agent").glob("*.md")},
-    "codex": {p.stem: tomllib.loads(p.read_text()).get("developer_instructions", "")
+    "claude": {p.stem: p.read_text(encoding="utf-8") for p in (C / "agents").glob("*.md")},
+    "opencode": {p.stem: p.read_text(encoding="utf-8") for p in OPENCODE_AGENTS.glob("*.md")},
+    "codex": {p.stem: tomllib.loads(p.read_text(encoding="utf-8")).get("developer_instructions", "")
               for p in (X / "agents").glob("*.toml")},
 }
 for name in sorted(base):

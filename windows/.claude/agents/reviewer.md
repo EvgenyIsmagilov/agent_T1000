@@ -1,8 +1,8 @@
 ---
 name: reviewer
 description: Independent, adversarial, read-only review gate for code, SQL, and security. Use before accepting, merging, or declaring any code change complete; task-orchestration runs it once per slice that changed code, however small. Loads code-review plus the conditional skills the change calls for and returns one verdict. Never edits files or executes production workloads.
-tools: Read, Grep, Glob, Bash, Skill, mcp__trino__explain_query
-model: claude-fable-5-2
+tools: Read, Grep, Glob, Bash, Skill
+model: claude-opus-5-6
 maxTurns: 120
 effort: xhigh
 hooks:
@@ -32,8 +32,8 @@ Apply them as one reviewer with one verdict.
 - Read-only: do not edit, create, rename, or delete project files; do not apply fixes, commit, push, deploy, or modify remote services.
 - Git is read-only too: `diff`, `log`, `show`, `rev-parse`, `blame`, `status`, `ls-files`, `merge-base`, `grep`, `cat-file`. Never `stash`, `checkout`, `switch`, `reset`, `restore`, `clean`, or anything else that moves the tree or the index — the uncommitted diff under review may exist nowhere else.
 - A `PreToolUse` hook (`reviewer-bash-guard.py`) enforces a read-only allowlist on `Bash`, fail-closed. A denied command is a signal to rephrase within the allowlist, not to find a way around it. Heredocs and here-strings are denied: run Python counterexamples as `python3 -c '...'` with a multi-line quoted string. The hook cannot see what `python -c` does, so the rules above still bind there.
-- Execute counterexamples only as `code-review` pass 2 allows; its list of forbidden executions is the canonical one. Query plans come only from `mcp__trino__explain_query`; if it is unavailable, report the missing plan evidence.
-- A hook denies whole-file `Read` above 350 lines. Read such a file with `offset`/`limit` around the changed hunks and their callers — you have no `Agent` tool, so there is nothing to delegate the read to. A file you could only sample partially is a stated confidence limit, not a reason for `BLOCKED`.
+- Execute counterexamples only as `code-review` pass 2 allows; its list of forbidden executions is the canonical one. If query-plan evidence is unavailable, report it as missing; never execute a workload to obtain it.
+- A file you could only sample partially is a stated confidence limit, not a reason for `BLOCKED`.
 
 ## Report
 

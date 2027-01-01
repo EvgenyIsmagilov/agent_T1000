@@ -68,7 +68,7 @@ def read_jsonl(path: Path) -> list[dict]:
     print(f"subagent log not found: {path}", file=sys.stderr)
     return []
   out = []
-  for line in path.read_text(errors="replace").splitlines():
+  for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
     try:
       rec = json.loads(line)
     except Exception:  # RecursionError на глубокой вложенности тоже не должен ронять отчёт
@@ -163,7 +163,7 @@ def load_turn_caps() -> dict[str, int]:
     return {}
   for file in files:
     try:
-      lines = file.read_text(errors="replace").splitlines()
+      lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
       continue  # нечитаемый файл не должен гасить лимиты остальных
     if not lines or lines[0].strip() != "---":
@@ -495,4 +495,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+  sys.stdin.reconfigure(encoding="utf-8", errors="replace")  # JSON-RPC всегда в UTF-8
   sys.exit(main())

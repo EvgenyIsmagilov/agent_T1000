@@ -29,9 +29,7 @@ CHARS_PER_TOKEN = 4
 # for the thing. Costs on every turn.
 DESC_WORDS_WARN = 40
 
-# `check-file-size.py` refuses any Read above this many lines, whole file or an
-# offset/limit range, so a body past it cannot be read in one go even by the agent
-# that owns it.
+# A skill body past this is long. The report lists it as a warning.
 BODY_LINES_WARN = 350
 
 FRONTMATTER_KEY = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*)$")
@@ -198,7 +196,6 @@ def main():
               f" только вызовом по имени ({', '.join(i['name'] for i in empty[:6])})")
     if huge:
         print(f"  тело больше {BODY_LINES_WARN} строк: {len(huge)} шт."
-              f" — check-file-size.py запретит прочитать целиком"
               f" ({', '.join(i['name'] for i in huge[:6])})")
 
     texts = {path: path.read_text(errors="replace")

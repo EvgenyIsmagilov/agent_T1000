@@ -55,7 +55,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -735,7 +735,7 @@ def load_other_presets(asar: Path) -> tuple[list[Any], bool, list[Any]]:
   presets: list[Any] = []
   patches_to_apply = list(base)
   for relative in patches:
-    inner = str(Path(WEB_PACKAGE_PATH).parent / relative[2:])
+    inner = str(PurePosixPath(WEB_PACKAGE_PATH).parent / relative[2:])
     entries = load(read_asar(asar, inner).decode("utf-8"), "shipped Web bundle patch")
     patches_to_apply.extend(entries)
     for entry in entries:

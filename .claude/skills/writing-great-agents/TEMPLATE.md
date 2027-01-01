@@ -22,7 +22,6 @@ Your job is to <one sentence: the product>. Keep <the noise class — verbose ou
 - Treat each invocation as independent and stateless.
 - <What stays out of reach — phrased as the guardrail it is.>
 - Do not collect unrelated repository context.
-- A hook denies whole-file `Read` above 350 lines. Read such a file with `offset`/`limit` on the part you need — you have no `Agent` tool, so there is nothing to delegate the read to.
 
 ## Method
 

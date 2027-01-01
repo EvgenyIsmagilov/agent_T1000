@@ -1,28 +1,33 @@
 # OpenCode
 
-OpenCode-specific pieces of the same agent setup as `../../.claude` and `../../.codex`.
+OpenCode-specific pieces of the same agent setup as `../../../.claude` and `../../../.codex`.
+
+This is the Windows set for OpenCode V2. The files that both systems share are in `../../../.config/opencode`.
 
 ## What's here
 
-- `agent/` — subagent definitions (`~/.config/opencode/agent/*.md`). OpenCode's
-  `mode: subagent` frontmatter, invoked through the `task` tool.
+- `agents/` — native V2 subagent definitions (`~/.config/opencode/agents/*.md`).
+  OpenCode's `mode: subagent` frontmatter, invoked through the `subagent` tool.
 - `skills/` — **overrides only**. OpenCode reads skills directly from
   `~/.claude/skills/*/SKILL.md` (a Claude-compatible discovery path — see
   [OpenCode's skills docs](https://opencode.ai/docs/skills/)), so most of
-  `../../.claude/skills` needs no copy here at all. The two files under this
+  `../../../.claude/skills` needs no copy here at all. The two files under this
   `skills/` directory exist because their *content* differs from the Claude
   Code version — model names, the delegation tool, turn-budget mechanics —
   and a local `~/.config/opencode/skills/<name>/SKILL.md` shadows the shared
   Claude one for OpenCode sessions.
-- `plugins/claude-hooks.js` — OpenCode's plugin-hook equivalent of the six
-  Claude Code hooks under `../../.claude/hooks`: file-read guardrail, the
+- `plugins/claude-hooks.js` — OpenCode's plugin-hook equivalent of five
+  Claude Code hooks under `../../../.claude/hooks`: the
   orchestration gate, subagent-run logging, config-protection,
   docs-drift-reminder, and mcp-health-check, all in one file (OpenCode plugins
   are `tool.execute.before`/`tool.execute.after` handlers, not separate
   per-event scripts). Drop it into `~/.config/opencode/plugins/` — files there
   load automatically at startup, no config entry needed.
+  **V2 caveat:** this file still returns the V1 hook-map shape; OpenCode V2 does
+  not register those hooks until it is ported to `Plugin.define` + `ctx.tool.hook`.
+  The native V2 `agents/` migration does not port the plugin.
 - `tools/` — read-only reporting scripts (`agent-stats.py`, `context-budget.py`),
-  mirroring `../../.claude/tools`, and `pr-review.py` with its tests (see
+  mirroring `../../../.claude/tools`, and `pr-review.py` with its tests (see
   [PR review](#pr-review) below). `pr-review.py` is not read-only: with `--post` it
   writes comments and reviews to GitHub, and with `--merge` it can merge the PR.
 - `review/` — the review instructions (`pr-review-instructions.md`) and the system
@@ -37,30 +42,29 @@ transfer as-is. The pieces that matter for orchestration are these two
 
 ```jsonc
 {
-  "permission": {
-    // Curated skill visibility — OpenCode discovers every skill under
-    // ~/.claude/skills automatically; this narrows it down.
-    "skill": {
-      "*": "deny",
-      "airflow": "allow",
-      "appsec-review": "allow",
-      "code-review": "allow",
-      "code-style": "allow",
-      "code-tier-assessment": "allow",
-      "debugging": "allow",
-      "docker": "allow",
-      "git": "allow",
-      "grilling": "allow",
-      "infra": "allow",
-      "python": "allow",
-      "seo": "allow",
-      "sql": "allow",
-      "sql-review": "allow",
-      "stop-slop": "allow",
-      "task-orchestration": "allow",
-      "trino-execution": "allow"
-    }
-  },
+  // Curated skill visibility and V1-compatible external-directory confirmation.
+  "permissions": [
+    { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "airflow", "effect": "allow" },
+    { "action": "skill", "resource": "appsec-review", "effect": "allow" },
+    { "action": "skill", "resource": "code-review", "effect": "allow" },
+    { "action": "skill", "resource": "code-style", "effect": "allow" },
+    { "action": "skill", "resource": "code-tier-assessment", "effect": "allow" },
+    { "action": "skill", "resource": "coding-task-planner", "effect": "allow" },
+    { "action": "skill", "resource": "debugging", "effect": "allow" },
+    { "action": "skill", "resource": "docker", "effect": "allow" },
+    { "action": "skill", "resource": "git", "effect": "allow" },
+    { "action": "skill", "resource": "godot", "effect": "allow" },
+    { "action": "skill", "resource": "grilling", "effect": "allow" },
+    { "action": "skill", "resource": "infra", "effect": "allow" },
+    { "action": "skill", "resource": "python", "effect": "allow" },
+    { "action": "skill", "resource": "seo", "effect": "allow" },
+    { "action": "skill", "resource": "sql", "effect": "allow" },
+    { "action": "skill", "resource": "sql-review", "effect": "allow" },
+    { "action": "skill", "resource": "stop-slop", "effect": "allow" },
+    { "action": "skill", "resource": "task-orchestration", "effect": "allow" },
+    { "action": "external_directory", "resource": "*", "effect": "ask" }
+  ],
   "command": {
     "agent-stats": { "template": "Запусти `python3 ~/.config/opencode/tools/agent-stats.py $ARGUMENTS` и покажи вывод как есть. ..." },
     "context-budget": { "template": "Запусти `python3 ~/.config/opencode/tools/context-budget.py $ARGUMENTS` и покажи вывод как есть. ..." }
@@ -69,7 +73,7 @@ transfer as-is. The pieces that matter for orchestration are these two
 ```
 
 `plugins/claude-hooks.js` reads `OPENCODE_TRINO_GUARDRAIL_PROJECT_ROOT` from
-the environment (same convention as `../../.claude/hooks/trino-guardrail.py`'s
+the environment (same convention as `../../../macos/.claude/hooks/trino-guardrail.py`'s
 `TRINO_GUARDRAIL_PROJECT_ROOT`) — set it to your own project checkout, or
 leave it unset to deny Trino MCP calls everywhere.
 
@@ -99,7 +103,8 @@ The script builds the run config from your `opencode.jsonc` (default
 in this layout; override with `--opencode-config`), which must define a `pr-reviewer`
 agent. The script does not check the OpenRouter routing block; add it so requests keep the
 no-training, zero-retention routing. Add blocks like these to your own file; the
-`prompt` path must be absolute:
+`prompt` path must be absolute. This standalone pipeline still reads and generates the
+legacy V1 `agent`/`permission` shape; native V2 `agents` are separate from it:
 
 ```jsonc
 "pr-reviewer": {
@@ -135,7 +140,7 @@ them together with the config).
 ## Known gaps
 
 `skills/task-orchestration/SKILL.md`'s own **OpenCode-specific notes** section
-lists what's unverified in this setup: whether the `task` tool accepts a
+lists what's unverified in this setup: whether the `subagent` tool accepts a
 per-call model override, whether a finished subagent session can be resumed,
 and whether the local `skills/` override actually takes precedence over the
 shared `~/.claude/skills` copy when names collide (OpenCode's docs describe

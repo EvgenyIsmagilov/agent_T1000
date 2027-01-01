@@ -5,7 +5,7 @@ description: Apache Airflow DAG and orchestration standards. use for airflow dag
 
 # Airflow
 
-Apply these standards when writing or reviewing Airflow DAGs and orchestration code. Follow the `python` skill for code style and typing, and the `sql` skill for the queries these tasks run (primary target: Trino on Iceberg). When project conventions conflict with the defaults here, the project wins.
+Apply these standards when writing or reviewing Airflow DAGs and orchestration code. Follow the `python` skill for code style and typing, and the `sql` skill for the queries these tasks run. When project conventions conflict with the defaults here, the project wins.
 
 ## Scheduling
 

@@ -1,6 +1,6 @@
 ---
 name: task-orchestration
-description: orchestrate non-trivial tasks with specialized claude code subagents. use when work needs multiple steps, delegation to subagents, implementation plus verification, independent review, root-cause debugging, external research, or trino/sql optimization.
+description: orchestrate non-trivial tasks with specialized claude code subagents. use when work needs multiple steps, delegation to subagents, implementation plus verification, independent review, root-cause debugging, external research, or SQL optimization.
 ---
 
 # Task orchestration
@@ -34,15 +34,16 @@ Use subagents by role:
 - `test-runner`: focused tests, linters, type checks, and build checks;
 - `bug-investigator`: root-cause analysis after a non-obvious or repeated failure;
 - `code-writer`: focused implementation of a single well-scoped feature slice, fix, or refactor; runs at three tiers (`code-writer-t1/t2/t3`), see **Executor tiers** and the `code-tier-assessment` skill;
-- `reviewer`: the single adversarial review gate. It always loads `code-review`, adds `sql-review` and `sql` for meaningful Trino or analytical SQL, `appsec-review` for a security-sensitive surface, and `airflow`/`python` where the change needs them — one run, one verdict;
-- `finding-verifier`: verify one specific claim (a review finding, a suspected diagnosis) before spending a `code-writer` run on it — read-only, refutation-first, never hunts for other defects.
+- `reviewer`: the single adversarial review gate. It always loads `code-review`, adds `sql-review` and `sql` for meaningful analytical SQL, `appsec-review` for a security-sensitive surface, and `airflow`/`python` where the change needs them — one run, one verdict;
+- `finding-verifier`: verify one specific claim (a review finding, a suspected diagnosis) before spending a `code-writer` run on it — read-only, refutation-first, never hunts for other defects;
+- `bulk-reader`: read named large files in full on `haiku` and answer one question about them, with line numbers.
 
 The built-in agents cover what these roles do not:
 
 - `Explore`: broad read-only search across the repository when you need the answer, not the files — reach for it before pulling many files into the main context;
 - `general-purpose`: only when no specialized role fits.
 
-Do not send a role-specific agent after something `Explore` answers more cheaply, and do not re-read in the main context what a subagent already summarized.
+Do not send a role-specific agent after something `Explore` answers more cheaply, and do not re-read in the main context what a subagent already summarized. Exception: read the exact lines yourself before you edit them or rely on an exact value from a `bulk-reader` report.
 
 Run subagents in parallel only when their work is independent and read-only. Never let parallel workers edit the same files.
 
@@ -62,12 +63,12 @@ Agents without their own `model` (`general-purpose`, `Explore`, `Plan`) run on `
 | Unclear root cause, design choice, security | sonnet | high |
 
 - Agents with their own `model` keep it. Lower it freely; raise it only with a reason. For `code-writer`, pick a tier file instead — see **Executor tiers**.
-- `opus` or `fable` is for `reviewer`, `planner`, and `magi-*` only — or when the user asks for it, or approves it after you ask. Ask with the cost: count × model × effort. `reviewer` and `planner` are pinned to `claude-fable-5-2` in their agent files.
+- `opus` or `fable` is for `reviewer`, `planner`, and `magi-*` only — or when the user asks for it, or approves it after you ask. Ask with the cost: count × model × effort. `reviewer` is pinned to `claude-opus-5-6` and `planner` to `claude-fable-5-2` in their agent files.
 - Mapping a codebase is one `Explore` on `haiku` with a precise question, not a crowd of agents.
-- Know what the heavy roles cost before reaching for one. `reviewer` runs `fable` 5.2 at `xhigh` effort with 120 turns: an adversarial review of a ~150-line change once took 15 minutes (measured when `reviewer` still ran `opus`; not re-measured on `fable`). Every slice that changed code still gets one `reviewer` run (Work loop step 10), so on a small diff keep its brief and target narrow instead of skipping it.
+- Know what the heavy roles cost before reaching for one. `reviewer` runs `claude-opus-5-6` at `xhigh` effort with 120 turns: an adversarial review of a ~150-line change once took 15 minutes (measured on an earlier `opus`). Every slice that changed code still gets one `reviewer` run (Work loop step 10), so on a small diff keep its brief and target narrow instead of skipping it.
 - At most 10 subagents in flight at once, and only when each answers a different question. Parallel work multiplies spend immediately and drops several reports into your context at the same moment.
 - More than 3 agents at once: first write count × model × effort. Over ~1M tokens in total, ask the user.
-- Never pay twice for the same evidence. A check `code-writer` ran and reported does not get rerun by `test-runner`, except the slice's closing check (Work loop step 6), and a file a subagent summarized does not get re-read in the main context.
+- Never pay twice for the same evidence. A check `code-writer` ran and reported does not get rerun by `test-runner`, except the slice's closing check (Work loop step 6), and a file a subagent summarized does not get re-read in the main context, with the `bulk-reader` exception from **Delegate narrowly**.
 - Cost and report state are measured, not guessed: `python3 ~/.claude/tools/agent-stats.py` (or `/agent-stats`) distinguishes a valid report, malformed format, and empty or unavailable metadata. A `max_tokens` stop is actual truncation evidence; `maxTurns` is a budget warning only.
 
 ### Sessions
@@ -96,10 +97,11 @@ Load `code-tier-assessment` before writing the brief and classify the slice agai
 
 ## Reading large files
 
-A `PreToolUse` hook denies any `Read` that would return more than 350 lines (threshold: `CLAUDE_READ_LINE_LIMIT`): a whole file, or an `offset`/`limit` range. The denial lists a line outline of the file only when the file is inside the session working directory. Plan around it instead of spending a turn on the refusal:
+A `PreToolUse` hook denies a `Read` of a whole file over 350 lines (threshold: `CLAUDE_READ_LINE_LIMIT`) in the main context. It allows each `Read` with `offset` or `limit`, and it does not apply to subagents. Do not wait for the refusal:
 
-- in the main context, delegate the reading to `Explore` and take back the summary, or call `Read` with `offset`/`limit` on the region you actually need;
-- when a brief points at a large file, name the region that matters (`file:line` range, symbol, or function) — subagents have no `Agent` tool and can only fall back to targeted reads.
+- if you need an answer from a large file, give `bulk-reader` the paths and one precise question. Its report is a summary by a cheap model: before you edit code or rely on an exact value, read those lines yourself with `offset`/`limit`;
+- if you need the exact text, call `Read` with `offset`/`limit` on that region;
+- when a brief points at a large file, name the region that matters (`file:line` range, symbol, or function) — subagents have no `Agent` tool and cannot delegate the reading.
 
 ## Task brief
 
@@ -250,7 +252,7 @@ Finish only when all applicable conditions hold:
 - relevant checks actually passed, and the check that closed the slice ran through `test-runner`, so the slice has a recorded gate rather than a claim;
 - no unresolved critical, high, or medium review findings remain;
 - the fix addresses the diagnosed root cause, not just the visible symptom;
-- Trino or analytical SQL was reviewed for correctness and cluster cost;
+- analytical SQL was reviewed for correctness and cluster cost;
 - a security-sensitive surface (authentication, secrets, permissions, untrusted input, data exposure) was reviewed as such — by `reviewer` with `appsec-review` loaded;
 - no validation was disabled or weakened merely to pass;
 - no temporary debugging artifacts remain, and scratchpad files are not referenced from code, docs, or the final answer;

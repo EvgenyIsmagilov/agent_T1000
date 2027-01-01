@@ -14,8 +14,8 @@ flowchart TD
 
     subgraph Gates["Gates — PreToolUse"]
         RO["require-orchestration.py<br/>on Agent: refuses to delegate until<br/>task-orchestration is loaded this session"]
-        CFS["check-file-size.py<br/>on Read: refuses a read &gt;350 lines,<br/>gives an outline inside cwd"]
-        TG["trino-guardrail.py<br/>on Trino execute/explain: text guard on DDL/DML"]
+        CFS["check-file-size.py<br/>on Read, main agent only: refuses a whole file<br/>over 350 lines, names bulk-reader"]
+        TG["trino-guardrail.py (macOS only)<br/>on Trino execute/explain: denies calls<br/>outside the configured project"]
     end
 
     subgraph Assess["Assessment"]
@@ -31,13 +31,14 @@ flowchart TD
     subgraph Validate["Validation & review"]
         TR["test-runner<br/>haiku · low"]
         BI["bug-investigator<br/>sonnet · high<br/>cause unknown → diagnoses it"]
-        CR["reviewer<br/>fable 5.1 · xhigh<br/>code-review + sql-review / appsec-review as needed<br/>cause already found → fix goes straight to executor"]
+        CR["reviewer<br/>opus 5.6 · xhigh<br/>code-review + sql-review / appsec-review as needed<br/>cause already found → fix goes straight to executor"]
     end
 
     subgraph Research["Research & search (read-only)"]
         WRF["web-researcher<br/>haiku · low"]
         DRD["docs-researcher<br/>sonnet · high"]
         EXP["Explore (built-in)"]
+        BRD["bulk-reader<br/>haiku · low<br/>answers one question about large files"]
         PLN["planner<br/>sonnet · high"]
     end
 
@@ -56,6 +57,7 @@ flowchart TD
     ORC -->|"Agent(...)"| RO
     ORC -->|"Read(...)"| CFS
     ORC -->|"mcp__trino__*"| TG
+    CFS -.->|"large whole file"| BRD
     ORC --> CTA
     CTA -->|T1| T1
     CTA -->|T2, default| T2
@@ -67,9 +69,10 @@ flowchart TD
     ORC --> WRF
     ORC --> DRD
     ORC --> EXP
+    ORC --> BRD
     ORC --> PLN
 
-    T1 & T2 & T3 & TR & BI & CR & WRF & DRD & PLN -.->|every subagent run| LS
+    T1 & T2 & T3 & TR & BI & CR & WRF & DRD & PLN & BRD -.->|every subagent run| LS
     LS --> LOG
     LOG --> AS
     LOG --> FP

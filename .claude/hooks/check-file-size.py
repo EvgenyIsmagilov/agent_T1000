@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""PreToolUse guardrail for the Read tool: blocks reads that return too many lines.
+"""PreToolUse guardrail for the Read tool: blocks a whole-file read of a large file by the main agent.
 
-The size of a call is the number of lines that Read returns for it:
-min(limit or 2000, lines from offset to the end of the file), the same formula with
-or without offset and limit. 2000 is what Read returns when there is no limit, so a
-whole-file read of a longer file is a 2000-line read. A limit or offset that is not a
-positive integer (a bool too) counts as not set. The pages parameter is ignored: .pdf
-files are skipped by extension, any other file is sized as usual. When the size is
-above the threshold (get_threshold(): env CLAUDE_READ_LINE_LIMIT, default 350), the
-hook denies the call. The variable counts only as ASCII digits with optional whitespace
-around them (the same rule as the JS port); anything else ("+100", "1_000", "-5", "abc")
-gives 350. "0" is valid: the threshold is 0, so every Read of a non-empty file is denied
-("не больше 0 строк за вызов"). This is intended; the same holds for the JS port.
+A call is denied only when all of this is true:
+- The main agent makes it. A subagent (the reader itself among them) has a non-empty
+  `agent_id` in the payload and passes. `agent_type` alone does not count: a main session
+  started with --agent has it too.
+- It reads the whole file. A positive integer `offset` or `limit` marks a range, and a range
+  passes at any size, so the agent can always get the exact text for an edit. A bool, zero,
+  a negative or a non-integer value counts as not set. The pages parameter is ignored: .pdf
+  files are skipped by extension, any other file is sized as usual.
+- The file has more lines than the threshold (get_threshold(): env CLAUDE_READ_LINE_LIMIT,
+  default 350). The variable counts only as ASCII digits with optional whitespace around
+  them; anything else ("+100", "1_000", "-5", "abc") gives 350. "0" is valid: every
+  whole-file Read of a non-empty file by the main agent is denied. This is intended.
 
-The denial tells the agent to read the file in chunks of at most <threshold> lines
-with offset/limit (the main agent can also delegate the reading to Explore). For
+The denial tells the agent to give the file and one question to the bulk-reader subagent when
+an answer is enough, and to use Read with offset/limit when it needs the exact text. For
 .gd, .cs, .ts, .tsx, .js, .jsx, .mjs, .cjs, .py and .md files it adds an outline:
-up to 60 lines "L<line>: <symbol>" that help the agent to choose a chunk. The hook
+up to 60 lines "L<line>: <symbol>" that help the agent to choose a range. The hook
 runs before the permission rules and before the permission prompt, so the outline must
 not quote a file that a Read rule closes, and must not show the structure of a file
 before the user has opened it to the session. Two conditions give no outline (the
@@ -43,9 +44,9 @@ path is closed), and neither does a file whose outline failed or whose extension
 The hook never grants access. Every other path exits 0 with no output: the hook
 decides nothing and Read goes through the normal permission rules.
 
-Mirrors the "check-file-size" hook described in Spotify's Portal writeup, minus
-the routing to an external cheap model — this only enforces the block, it doesn't
-provide a replacement reader.
+Repeats the `shunt` plugin from Spotify: the full read of a large file is blocked, a read of a
+range passes, and the reading goes to a cheap model. Here that reader is the bulk-reader
+subagent (~/.claude/agents/bulk-reader.md, Haiku). The hook does not call it, it only names it.
 
 Fails open on any error (missing file, unreadable, unexpected exception): this is
 a cost/context-hygiene guardrail, not a security boundary, so a bug here should
@@ -62,7 +63,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_LINE_LIMIT = 350
-READ_DEFAULT_LINES = 2000  # сколько строк Read отдаёт без limit
 OUTLINE_MAX_ENTRIES = 60
 OUTLINE_MAX_WIDTH = 120
 LOG_PATH = Path.home() / ".claude" / "logs" / "file-read-guardrail.jsonl"
@@ -115,7 +115,7 @@ MIRRORED_READ_DENY_RULES = ("Read(.env)", "Read(.env.*)", "Read(**/secrets/**)")
 def log_event(file_path, lines, threshold, decision, reason):
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a") as f:
+        with LOG_PATH.open("a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "file_path": file_path,
@@ -157,14 +157,6 @@ def positive_int(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return None
-
-
-def read_size(tool_input: dict[str, object], lines: int) -> int:
-    """Сколько строк вернёт Read для файла из `lines` строк."""
-    limit = positive_int(tool_input.get("limit"))
-    offset = positive_int(tool_input.get("offset"))
-    remaining = max(lines - (offset or 1) + 1, 0)
-    return min(limit or READ_DEFAULT_LINES, remaining)
 
 
 def outside_fences(numbered: Iterable[tuple[int, str]]) -> Iterator[tuple[int, str]]:
@@ -264,13 +256,20 @@ def outside_hint(path: Path, cwd: str | None) -> str:
 
 
 def main() -> None:
-    data = json.load(sys.stdin)
+    # Claude шлёт UTF-8, а sys.stdin на Windows читает в кодовой странице ANSI: не-ASCII путь не находится
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("tool_name") != "Read":
+        return
+    # agent_id есть только внутри саб-агента; agent_type есть и у главной сессии с --agent
+    if data.get("agent_id"):
         return
 
     tool_input = data.get("tool_input", {}) or {}
     file_path = tool_input.get("file_path")
     if not file_path:
+        return
+    # Чтение диапазона проходит всегда: без него не получить точный текст для правки
+    if positive_int(tool_input.get("offset")) or positive_int(tool_input.get("limit")):
         return
 
     path = Path(file_path)
@@ -280,14 +279,14 @@ def main() -> None:
     lines = count_lines(path)
     threshold = get_threshold()
 
-    if read_size(tool_input, lines) <= threshold:
+    if lines <= threshold:
         return
 
-    # У саб-агентов нет инструмента Agent: первым идёт совет, который выполним для любого агента.
     reason = (
         f"Файл {file_path} — {lines} строк, порог {threshold}. "
-        f"Читай частями: Read с offset и limit, не больше {threshold} строк за вызов. "
-        "Главный агент может делегировать чтение Explore."
+        "Если нужен только ответ, вызови инструмент Agent с subagent_type=bulk-reader "
+        "и передай ему путь и один точный вопрос. "
+        "Если нужен точный текст (например, для правки), читай нужный участок: Read с offset/limit."
     )
     log_event(file_path, lines, threshold, "deny", reason)
     cwd = data.get("cwd")

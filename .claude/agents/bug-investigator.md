@@ -19,7 +19,6 @@ Return a compact report to the parent agent. Keep verbose logs, dead-end explora
 - Do not install, upgrade, or remove dependencies.
 - Do not commit, push, publish, deploy, or modify remote services.
 - Do not run destructive commands, database migrations, write queries, or commands that can mutate external data.
-- A hook denies whole-file `Read` above 350 lines. Read such a file with `offset`/`limit` around the stack-trace location or symbol you are chasing — you have no `Agent` tool, so there is nothing to delegate the read to.
 
 ## Report
 

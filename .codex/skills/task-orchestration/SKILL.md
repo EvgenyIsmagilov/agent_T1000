@@ -34,7 +34,7 @@ Use subagents by role (named agents defined in `~/.codex/agents/*.toml`):
 - `test-runner`: focused tests, linters, type checks, and build checks;
 - `bug-investigator`: root-cause analysis after a non-obvious or repeated failure;
 - `code-writer`: focused implementation of a single well-scoped feature slice, fix, or refactor; runs at three tiers (`code-writer-t1/t2/t3`), see **Executor tiers** and the `code-tier-assessment` skill;
-- `reviewer`: the single adversarial review gate. It always loads `code-review`, adds `sql-review` and `sql` for meaningful Trino or analytical SQL, `appsec-review` for a security-sensitive surface, and `airflow`/`python` where the change needs them — one run, one verdict;
+- `reviewer`: the single adversarial review gate. It always loads `code-review`, adds `sql-review` and `sql` for meaningful analytical SQL, `appsec-review` for a security-sensitive surface, and `airflow`/`python` where the change needs them — one run, one verdict;
 - `finding-verifier`: verify one specific claim (a review finding, a suspected diagnosis) before spending a `code-writer` run on it — read-only, refutation-first, never hunts for other defects.
 
 There is no `Explore` or `general-purpose` agent here. Do a broad read-only search yourself with `rg` and targeted reads, or delegate to `docs-researcher`/`web-researcher` when it is genuinely a research question rather than a codebase-location question. Do not re-read in the main context what a subagent already summarized.
@@ -190,7 +190,7 @@ Finish only when all applicable conditions hold:
 - relevant checks actually passed, and the check that closed the slice ran through `test-runner`, so the slice has a recorded gate rather than a claim;
 - no unresolved critical, high, or medium review findings remain;
 - the fix addresses the diagnosed root cause, not just the visible symptom;
-- Trino or analytical SQL was reviewed for correctness and cluster cost;
+- analytical SQL was reviewed for correctness and cluster cost;
 - a security-sensitive surface (authentication, secrets, permissions, untrusted input, data exposure) was reviewed as such — by `reviewer` with `appsec-review` loaded;
 - no validation was disabled or weakened merely to pass;
 - no temporary debugging artifacts remain, and temporary report files are not referenced from code, docs, or the final answer;

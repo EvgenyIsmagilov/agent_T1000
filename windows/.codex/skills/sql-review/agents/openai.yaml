@@ -1,0 +1,4 @@
+interface:
+  display_name: "SQL review"
+  short_description: "Adversarial SQL correctness and efficiency review"
+  default_prompt: "Run sql-review on this query"
